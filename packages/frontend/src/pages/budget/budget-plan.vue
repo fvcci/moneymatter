@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBudgetToday } from '@/pages/budget/composables/use-budget-today';
 import { loadBudgetPlan, loadBudgetPlanPeriodView, loadBudgetPlanPeriods, updateBudgetPlan } from '@/api/budget-plans';
 import { config } from '@/common/config';
 import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
@@ -225,7 +226,10 @@ const selectPeriod = ({ periodId }: { periodId: string }) => {
   router.replace({ query: { ...route.query, period: periodId } });
 };
 
-const progress = computed(() => (selectedPeriod.value?.isCurrent ? periodProgress(selectedPeriod.value) : undefined));
+const budgetToday = useBudgetToday();
+const progress = computed(() =>
+  selectedPeriod.value?.isCurrent ? periodProgress({ ...selectedPeriod.value, now: budgetToday.value }) : undefined,
+);
 
 const goalUnit = computed(() =>
   plan.value

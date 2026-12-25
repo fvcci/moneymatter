@@ -1,5 +1,5 @@
-import { trimAmountNoise } from '@/js/helpers/currency-decimals';
-import { periodSpend } from '@/pages/budget/helpers';
+import { roundToDecimals, trimAmountNoise } from '@/js/helpers/currency-decimals';
+import { periodProgress, periodSpend } from '@/pages/budget/helpers';
 import type {
   BudgetPlanPeriod,
   BudgetPlanPeriodView,
@@ -28,6 +28,21 @@ export interface BudgetWidgetAnnualLine extends BudgetWidgetLine {
   /** What can still be spent up to `until` once the rest of the target is assigned; `null` when the goal can't tell. */
   annualRemaining: { amount: number; until: string } | null;
 }
+
+/** What is left after `day` when everyday spending follows the pace exactly. */
+interface EverydayPaceDay {
+  day: string;
+  remaining: number;
+}
+
+/**
+ * `needsBills`: some upcoming bills are unknown, so a daily amount would spend them.
+ * `spent`: nothing is left to spread up to `lastDay`.
+ */
+type EverydayPace =
+  | { status: 'needsBills' }
+  | { status: 'spent'; lastDay: string }
+  | { status: 'ready'; lastDay: string; dailyAmount: number; days: EverydayPaceDay[] };
 
 /** A line that saves toward a yearly amount and keeps its balance between periods. */
 export const isAnnualLine = ({ goal, carryPolicy }: Pick<BudgetPlanPeriodViewLine, 'goal' | 'carryPolicy'>) => {
@@ -151,8 +166,72 @@ export const summarizeBudget = ({
         },
       ];
     }),
+    annualOverCount: isSplit ? annualRows.filter((row) => row.remaining < 0).length : 0,
     totalRemaining: sum({ values: rows.map((row) => row.remaining) }),
     /** Bills no budget line holds: paying them won't change any line, so they stay out of `remaining`. */
     outsideBills: sum({ values: [outsideBills] }),
+  };
+};
+
+/**
+ * Days from `today` through the period's last day, both counted: 1 on the last day, 0 once the period is over.
+ * A period that has not started counts its own days only.
+ */
+export const periodDaysLeft = ({ period, today }: { period: PeriodDates; today: string }) => {
+  const firstDay = today > period.startDate ? today : period.startDate;
+  return { firstDay, count: periodProgress({ ...period, now: parseISO(today) }).daysLeft };
+};
+
+/**
+ * Spreads what the everyday lines have left evenly over the days `periodDaysLeft` counts.
+ * `everyday.remaining` already has the unpaid bills taken off, so only reserved goal balances still need to come out.
+ * `null` when no everyday line exists (a plan of annual goals only) or the period is over.
+ */
+export const everydayPace = ({
+  everyday,
+  scheduled,
+  period,
+  decimals,
+  today,
+}: {
+  everyday: { rows: BudgetWidgetLine[]; remaining: number };
+  scheduled: Pick<BudgetPlanScheduled, 'outflowsByLine'> | null;
+  period: PeriodDates;
+  decimals: number;
+  /** Local calendar day, `yyyy-MM-dd`. */
+  today: string;
+}): EverydayPace | null => {
+  if (everyday.rows.every(({ line }) => isAnnualLine(line))) return null;
+
+  const { firstDay, count } = periodDaysLeft({ period, today });
+  if (count <= 0) return null;
+
+  // Without the per-line sums, split bills and planned payments dated before today are missing.
+  if (!scheduled?.outflowsByLine) return { status: 'needsBills' };
+
+  // Preserve overspending, but don't make accumulated goal balances available for daily purchases.
+  const reserved = everyday.rows.reduce(
+    (sum, { line: { goal }, remaining }) =>
+      goal?.frequency === 'open_ended' || goal?.frequency === 'by_date' || goal?.frequency === 'yearly'
+        ? sum + Math.max(0, remaining)
+        : sum,
+    0,
+  );
+  const remaining = trimAmountNoise({ value: everyday.remaining - reserved, decimals });
+  const dayAt = ({ index }: { index: number }) => format(addDays(parseISO(firstDay), index), DAY_FORMAT);
+  const lastDay = dayAt({ index: count - 1 });
+  if (remaining <= 0) return { status: 'spent', lastDay };
+
+  // One rounding for the daily amount and the day-end amounts, so they agree on screen.
+  const shareOf = ({ days }: { days: number }) => roundToDecimals({ value: (remaining * days) / count, decimals });
+
+  return {
+    status: 'ready',
+    lastDay,
+    dailyAmount: shareOf({ days: 1 }),
+    days: Array.from({ length: count }, (_, index) => ({
+      day: dayAt({ index }),
+      remaining: shareOf({ days: count - 1 - index }),
+    })),
   };
 };

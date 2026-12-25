@@ -806,7 +806,9 @@ describe('periodProgress', () => {
   const period = { startDate: '2026-09-01', endDate: '2026-10-01' };
 
   it('counts today as elapsed and clamps to the period', () => {
-    expect(periodProgress({ ...period, now: new Date(2026, 8, 27) })).toEqual({ day: 27, totalDays: 30, daysLeft: 3 });
+    expect(periodProgress({ ...period, now: new Date(2026, 8, 27) })).toEqual({ day: 27, totalDays: 30, daysLeft: 4 });
+    expect(periodProgress({ ...period, now: new Date(2026, 8, 30) }).daysLeft).toBe(1);
+    expect(periodProgress({ ...period, now: new Date(2026, 8, 1) }).daysLeft).toBe(30);
     expect(periodProgress({ ...period, now: new Date(2026, 7, 20) })).toEqual({ day: 0, totalDays: 30, daysLeft: 30 });
     expect(periodProgress({ ...period, now: new Date(2026, 9, 5) })).toEqual({ day: 30, totalDays: 30, daysLeft: 0 });
   });
@@ -823,7 +825,7 @@ describe('spendingPace', () => {
       assigned: 800,
       now: new Date(2026, 8, 23, 15),
     });
-    expect(pace).toMatchObject({ spent: 300, total: 1000, spentPercent: 30, daysLeft: 7 });
+    expect(pace).toMatchObject({ spent: 300, total: 1000, spentPercent: 30, daysLeft: 8 });
     expect(pace.elapsedPercent).toBeCloseTo((23 / 30) * 100);
   });
 

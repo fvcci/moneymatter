@@ -58,7 +58,15 @@ const widgetFields: Record<string, Record<string, z.ZodType>> = {
 
 // Keep per-widget options in get_preferences rather than repeating them in every tools/list.
 const widgetSchemas = Object.fromEntries(
-  Object.entries(widgetFields).map(([key, fields]) => [key, z.strictObject(fields).partial()]),
+  Object.entries(widgetFields).map(([key, fields]) => [
+    key,
+    z
+      .strictObject({
+        ...fields,
+        moveToTop: z.literal(true).describe('Move this widget to the top left once, keeping its size.'),
+      })
+      .partial(),
+  ]),
 );
 export const widgetInstanceId = z
   .string()
@@ -103,7 +111,7 @@ export function preferencesForMcp({ settings: stored }: { settings: RedactedSett
       density: dashboard.shape.density.unwrap().catch('standard').parse(stored.dashboard?.density),
       freePlacement: stored.dashboard?.freePlacement === true,
       widgets: assignDashboardWidgetIds({ widgets: widgets?.length ? widgets : DEFAULT_DASHBOARD_LAYOUT }).flatMap(
-        ({ widgetId, id, config }) => {
+        ({ widgetId, id, config, x, y, w, h }) => {
           if (!Object.hasOwn(widgetFields, widgetId) || !widgetInstanceId.safeParse(id).success) return [];
           const fields = widgetFields[widgetId]!;
           const visible: Record<string, unknown> = {};
@@ -127,7 +135,9 @@ export function preferencesForMcp({ settings: stored }: { settings: RedactedSett
             );
           }
           const configurable = z.toJSONSchema(widgetSchemas[widgetId]!).properties;
-          return [{ widgetId, instanceId: id, config: visible, configurable }];
+          const placement =
+            x !== undefined && y !== undefined && w !== undefined && h !== undefined ? { x, y, w, h } : undefined;
+          return [{ widgetId, instanceId: id, config: visible, configurable, placement }];
         },
       ),
     },

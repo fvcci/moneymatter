@@ -224,6 +224,30 @@ export function useCashFlowData({
     return computeUpcoming({ posted: currentTotals.value, withScheduled: withScheduledData.value.totals });
   });
 
+  // Keep the last complete pair visible during a refresh of this same forecast.
+  const projectionPair = computed<{ key: string; posted: CashFlowTotals; upcoming: UpcomingCashFlow } | null>(
+    (previous) => {
+      if (!isReady.value || !canProject.value || !hasCurrentData.value) return null;
+      const key = JSON.stringify([
+        periodQueryKey.value,
+        excludedKey.value,
+        payday.value,
+        includePlanned.value,
+        includeRecurring.value,
+        format(now.value, 'yyyy-MM-dd'),
+      ]);
+      if (isUpcomingFetching.value) return previous?.key === key ? previous : null;
+      return upcoming.value ? { key, posted: currentTotals.value, upcoming: upcoming.value } : null;
+    },
+  );
+
+  // True once loading has stopped without a result, after a failure or while offline. Recorded totals
+  // must be there to fall back to, since they read as zero until they load.
+  const isUpcomingUnavailable = computed(
+    () =>
+      isReady.value && canProject.value && hasCurrentData.value && !isUpcomingFetching.value && upcoming.value === null,
+  );
+
   const retryUpcoming = async () => {
     await Promise.all([
       isFullMonth.value ? refetchUnion() : refetchCurrent(),
@@ -275,7 +299,9 @@ export function useCashFlowData({
     isEmpty,
     canProject,
     upcoming,
+    projectionPair,
     isUpcomingError,
+    isUpcomingUnavailable,
     retryUpcoming,
     estimateRange,
   };

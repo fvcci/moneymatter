@@ -1,4 +1,4 @@
-import { compactUpward, placeWidgets } from '@bt/shared/dashboard/place-widgets';
+import { compactUpward, placeWidgets, resizeWidget, sortByPosition } from '@bt/shared/dashboard/place-widgets';
 import {
   DEFAULT_DASHBOARD_LAYOUT,
   assignDashboardWidgetIds,
@@ -102,10 +102,25 @@ export const patchUserSettings = withTransaction(
         : DEFAULT_DASHBOARD_LAYOUT;
       const target = widgets.find((w) => w.id === widget.instanceId && w.widgetId === widget.widgetId);
       if (!target) throw new ValidationError({ message: 'Widget instance is not on this dashboard.' });
-      merged.dashboard = {
-        ...merged.dashboard,
-        widgets: widgets.map((w) => (w === target ? { ...w, config: { ...w.config, ...widget.config } } : w)),
-      };
+
+      // A move is a one-time command. Never persist it as a preference that could undo a drag.
+      const { moveToTop, ...config } = widget.config;
+      const updated = widgets.map((item) =>
+        item === target && Object.keys(config).length ? { ...item, config: { ...item.config, ...config } } : item,
+      );
+      if (moveToTop === true) {
+        const placed = placeWidgets({ widgets: assignDashboardWidgetIds({ widgets: updated }) });
+        const { w, h } = placed.find((item) => item.id === target.id)!;
+        const moved = resizeWidget({
+          widgets: placed,
+          id: widget.instanceId,
+          rect: { x: 0, y: 0, w, h },
+          stackUpward: !merged.dashboard?.freePlacement,
+        });
+        merged.dashboard = { ...merged.dashboard, widgets: sortByPosition({ widgets: moved }) };
+      } else {
+        merged.dashboard = { ...merged.dashboard, widgets: updated };
+      }
     }
 
     const fireHistory = safePatch.fire ? recordFireHistory({ stored: existing.settings, merged }) : merged.fireHistory;

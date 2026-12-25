@@ -82,3 +82,32 @@ export function compactUpward<T extends PlacedDashboardWidget>({ widgets }: { wi
   }
   return widgets.map((widget) => compacted.get(widget.id)!);
 }
+
+/** Gives one widget a new rect and pushes whatever it now covers further down. */
+export function resizeWidget<T extends PlacedDashboardWidget>({
+  widgets,
+  id,
+  rect,
+  stackUpward,
+}: {
+  widgets: T[];
+  id: string;
+  rect: Rect;
+  stackUpward: boolean;
+}): T[] {
+  const settled = new Map<string, T>();
+  const resized = widgets.find((widget) => widget.id === id);
+  if (!resized) return widgets;
+  settled.set(id, { ...resized, ...rect });
+
+  for (const widget of sortByPosition({ widgets })) {
+    if (widget.id === id) continue;
+    const blockerAt = (y: number) => [...settled.values()].find((other) => overlaps({ a: { ...widget, y }, b: other }));
+    let y = widget.y;
+    for (let blocker = blockerAt(y); blocker; blocker = blockerAt(y)) y = blocker.y + blocker.h;
+    settled.set(widget.id, { ...widget, y });
+  }
+
+  const result = widgets.map((widget) => settled.get(widget.id)!);
+  return stackUpward ? compactUpward({ widgets: result }) : result;
+}

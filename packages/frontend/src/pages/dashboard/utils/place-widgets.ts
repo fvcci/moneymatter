@@ -1,12 +1,12 @@
 import type { DashboardDensity, PlacedDashboardWidget } from '@/api/user-settings';
-import { clamp, compactUpward, overlaps, sortByPosition } from '@bt/shared/dashboard/place-widgets';
+import { clamp } from '@bt/shared/dashboard/place-widgets';
 import { DASHBOARD_GRID_COLS, DASHBOARD_WIDGET_MAX_H } from '@bt/shared/types';
 
 export { DASHBOARD_GRID_COLS, DASHBOARD_WIDGET_MAX_H };
 export const DASHBOARD_ROW_HEIGHT_PX = 50;
 export const DASHBOARD_GAP_PX: Record<DashboardDensity, number> = { tight: 4, compact: 8, standard: 16 };
 
-export { clamp, compactUpward, placeWidgets, sortByPosition } from '@bt/shared/dashboard/place-widgets';
+export { clamp, compactUpward, placeWidgets, resizeWidget, sortByPosition } from '@bt/shared/dashboard/place-widgets';
 type Rect = Pick<PlacedDashboardWidget, 'x' | 'y' | 'w' | 'h'>;
 const BUDGET_WIDGET_ID = 'budget';
 
@@ -46,35 +46,6 @@ export function resizeRect({
     h = clamp({ value: start.h + dRows, min: minH, max: DASHBOARD_WIDGET_MAX_H });
   }
   return { x, y: start.y, w, h };
-}
-
-/** Gives one widget a new rect and pushes whatever it now covers further down. */
-export function resizeWidget<T extends PlacedDashboardWidget>({
-  widgets,
-  id,
-  rect,
-  stackUpward,
-}: {
-  widgets: T[];
-  id: string;
-  rect: Rect;
-  stackUpward: boolean;
-}): T[] {
-  const settled = new Map<string, T>();
-  const resized = widgets.find((widget) => widget.id === id);
-  if (!resized) return widgets;
-  settled.set(id, { ...resized, ...rect });
-
-  for (const widget of sortByPosition({ widgets })) {
-    if (widget.id === id) continue;
-    const blockerAt = (y: number) => [...settled.values()].find((other) => overlaps({ a: { ...widget, y }, b: other }));
-    let y = widget.y;
-    for (let blocker = blockerAt(y); blocker; blocker = blockerAt(y)) y = blocker.y + blocker.h;
-    settled.set(widget.id, { ...widget, y });
-  }
-
-  const result = widgets.map((widget) => settled.get(widget.id)!);
-  return stackUpward ? compactUpward({ widgets: result }) : result;
 }
 
 /** `next`, with every widget whose rect matches its `previous` one swapped for that previous object. */

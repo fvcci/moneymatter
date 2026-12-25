@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBudgetToday } from '@/pages/budget/composables/use-budget-today';
 import { useFormatCurrency } from '@/composable';
 import { cn } from '@/lib/utils';
 import { computed } from 'vue';
@@ -9,7 +10,8 @@ const props = defineProps<{ context: PanelContext }>();
 
 const { formatBaseCurrency } = useFormatCurrency();
 
-const pace = computed(() => panelPaceOf(props.context));
+const budgetToday = useBudgetToday();
+const pace = computed(() => panelPaceOf({ ...props.context, now: budgetToday.value }));
 
 const SPENT_BAR_CLASS = { over: 'bg-app-expense-color', ahead: 'bg-warning-text', ok: 'bg-success-text' } as const;
 

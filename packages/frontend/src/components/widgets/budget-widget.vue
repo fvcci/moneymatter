@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { useBudgetToday } from '@/pages/budget/composables/use-budget-today';
 import {
   loadBudgetPlanPeriodView,
   loadBudgetPlanPeriods,
@@ -7,12 +8,15 @@ import {
 } from '@/api/budget-plans';
 import type { DashboardWidgetConfig } from '@/api/user-settings';
 import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
+import { localDayStart, toDayKey } from '@/common/utils/date';
+import { ChartTooltip, ChartTooltipHeader, ChartTooltipRow } from '@/components/common/charts/chart-tooltip';
 import SlidingPanels from '@/components/common/sliding-panels.vue';
 import { Button, buttonVariants } from '@/components/lib/ui/button';
 import WidgetSettingsPopover from '@/components/widgets/components/widget-settings-popover.vue';
 import { ScrollArea } from '@/components/lib/ui/scroll-area';
 import { DesktopOnlyTooltip } from '@/components/lib/ui/tooltip';
 import { useNotificationCenter } from '@/components/notification-center';
+import { useChartTooltipPosition } from '@/composable/charts/use-chart-tooltip-position';
 import { useFormatCurrency } from '@/composable/formatters';
 import { useDateLocale } from '@/composable/use-date-locale';
 import { cn } from '@/lib/utils';
@@ -27,18 +31,23 @@ import {
   groupLines,
   linePaceOf,
   paceStateOf,
-  periodProgress,
 } from '@/pages/budget/helpers';
 import { ROUTES_NAMES } from '@/routes/constants';
 import { useRootStore } from '@/stores';
 import { ArrowLeftIcon, ArrowUpRightIcon, CheckIcon, ChevronRightIcon, WalletIcon } from '@lucide/vue';
 import { useQuery } from '@tanstack/vue-query';
-import { createReusableTemplate, useElementVisibility, useScroll } from '@vueuse/core';
+import { createReusableTemplate, useElementVisibility, useEventListener, useScroll } from '@vueuse/core';
 import { storeToRefs } from 'pinia';
-import { type Ref, computed, inject, ref, useTemplateRef, watch } from 'vue';
+import { type Ref, computed, inject, nextTick, reactive, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
-import { type BudgetWidgetAnnualLine, type BudgetWidgetLine, summarizeBudget } from './budget-widget-summary';
+import {
+  type BudgetWidgetAnnualLine,
+  type BudgetWidgetLine,
+  everydayPace,
+  periodDaysLeft,
+  summarizeBudget,
+} from './budget-widget-summary';
 import {
   CATEGORY_SORT_LABELS,
   CATEGORY_SORT_OPTIONS,
@@ -52,7 +61,8 @@ import { useDashboardWidgetSize } from './dashboard-widget-context';
 const { t } = useI18n();
 const { isAppInitialized } = storeToRefs(useRootStore());
 const { formatBaseCurrency, formatShortBaseCurrency, baseCurrencyDecimals } = useFormatCurrency();
-const { formatDay, locale } = useDateLocale();
+const { format: formatLocal, formatDay, locale } = useDateLocale();
+const budgetToday = useBudgetToday();
 const { rowBars } = useGridDisplayOptions();
 const { addErrorNotification } = useNotificationCenter();
 const { isShort } = useDashboardWidgetSize();
@@ -133,6 +143,7 @@ const summary = computed(() =>
     ? summarizeBudget({
         view: view.value,
         periods: snapshot.value.periods,
+        now: budgetToday.value,
         scheduled: snapshot.value.scheduled,
         decimals: baseCurrencyDecimals.value,
       })
@@ -195,7 +206,109 @@ const fundedLabel = ({ funded }: { funded: NonNullable<BudgetWidgetAnnualLine['f
 const periodLabel = computed(() =>
   view.value ? formatPeriodShortLabel({ ...view.value.period, locale: locale.value }) : '',
 );
-const daysLeft = computed(() => (view.value ? periodProgress(view.value.period).daysLeft : 0));
+const today = computed(() => toDayKey({ date: budgetToday.value }));
+const daysLeft = computed(() =>
+  view.value ? periodDaysLeft({ period: view.value.period, today: today.value }).count : 0,
+);
+
+const pace = computed(() =>
+  snapshot.value && view.value && everyday.value
+    ? everydayPace({
+        everyday: everyday.value,
+        scheduled: snapshot.value.scheduled,
+        period: view.value.period,
+        decimals: baseCurrencyDecimals.value,
+        today: today.value,
+      })
+    : null,
+);
+const formatPaceDay = ({ day }: { day: string }) => formatLocal(localDayStart({ day }), 'd MMM');
+const paceDays = computed(() => (pace.value?.status === 'ready' ? pace.value.days : []));
+const paceStartLabel = computed(() => {
+  const day = paceDays.value[0]?.day;
+  if (!day) return '';
+  return day === today.value ? t('dashboard.widgets.spendingPace.chart.today') : formatPaceDay({ day });
+});
+
+const paceDayIndex = ref(0);
+const isPaceTooltipOpen = ref(false);
+/** The day the pointer or the keyboard is on. Its amount is the one at the day's end, so the dot sits there. */
+const paceDay = computed(() => {
+  const count = paceDays.value.length;
+  const index = Math.min(paceDayIndex.value, count - 1);
+  const point = paceDays.value[index];
+  if (!point) return null;
+  return {
+    number: index + 1,
+    percent: ((index + 1) / count) * 100,
+    date: formatPaceDay({ day: point.day }),
+    amount: formatBaseCurrency(point.remaining),
+  };
+});
+
+const paceChartRef = useTemplateRef<HTMLElement>('paceChartRef');
+const paceTooltipRef = useTemplateRef<HTMLElement>('paceTooltipRef');
+const paceTooltip = reactive({ x: 0, y: 0 });
+const { updateTooltipPosition } = useChartTooltipPosition({
+  containerRef: paceChartRef,
+  tooltipRef: paceTooltipRef,
+  tooltip: paceTooltip,
+  strategy: 'fixed',
+});
+
+const showPaceDay = async ({ index }: { index: number }) => {
+  paceDayIndex.value = Math.min(paceDays.value.length - 1, Math.max(0, index));
+  isPaceTooltipOpen.value = true;
+  await nextTick();
+  const rect = paceChartRef.value?.getBoundingClientRect();
+  if (!rect || !paceDay.value) return;
+  const ratio = paceDay.value.percent / 100;
+  updateTooltipPosition({ clientX: rect.left + rect.width * ratio, clientY: rect.top + rect.height * ratio });
+};
+
+const onPacePointer = (event: PointerEvent) => {
+  const rect = paceChartRef.value?.getBoundingClientRect();
+  if (!rect?.width) return;
+  void showPaceDay({ index: Math.floor(((event.clientX - rect.left) / rect.width) * paceDays.value.length) });
+};
+
+// Lifting a finger fires `pointerleave` too, and the tapped day has to stay readable after it.
+const onPacePointerLeave = (event: PointerEvent) => {
+  if (event.pointerType !== 'touch') isPaceTooltipOpen.value = false;
+};
+
+const onPaceKeydown = (event: KeyboardEvent) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === 'Escape') {
+    isPaceTooltipOpen.value = false;
+    return;
+  }
+  const current = (paceDay.value?.number ?? 1) - 1;
+  const targets: Partial<Record<string, number>> = {
+    ArrowRight: current + 1,
+    ArrowUp: current + 1,
+    ArrowLeft: current - 1,
+    ArrowDown: current - 1,
+    Home: 0,
+    End: paceDays.value.length - 1,
+  };
+  const index = targets[event.key];
+  if (index === undefined) return;
+  event.preventDefault();
+  void showPaceDay({ index });
+};
+
+// A tap outside doesn't move focus on every touch browser, so `blur` alone would leave the tooltip open.
+useEventListener(
+  window,
+  'pointerdown',
+  (event) => {
+    if (!paceChartRef.value?.contains(event.target as Node)) isPaceTooltipOpen.value = false;
+  },
+  { capture: true, passive: true },
+);
+// The tooltip is fixed to the viewport, so any scroll would leave it behind.
+useEventListener(window, 'scroll', () => (isPaceTooltipOpen.value = false), { capture: true, passive: true });
 
 const SORT_OPTIONS = [...CATEGORY_SORT_OPTIONS, 'overspent'] as const;
 type BudgetSort = (typeof SORT_OPTIONS)[number];
@@ -490,13 +603,122 @@ const showHeaderHeadline = computed(() => !!headlineRef.value && !isHeadlineVisi
           <p class="text-muted-foreground mt-0.5 text-xs">
             {{ periodLabel }} ·
             {{
-              daysLeft > 0
+              daysLeft > 1
                 ? $t('dashboard.widgets.budget.daysLeft', { count: daysLeft }, daysLeft)
                 : $t('dashboard.widgets.budget.lastDay')
             }}
           </p>
         </div>
       </div>
+
+      <div v-if="!areBillsKnown" class="flex items-center justify-between gap-3 pb-3">
+        <p class="text-warning-text min-w-0 text-sm">{{ $t('dashboard.widgets.budget.billsUnavailable') }}</p>
+        <Button variant="outline" size="xs" class="shrink-0" @click="retry">{{ $t('common.actions.retry') }}</Button>
+      </div>
+      <section v-if="pace" class="pb-3" data-testid="budget-widget-pace">
+        <h4 class="text-sm font-medium">{{ $t('dashboard.widgets.budget.pace.title') }}</h4>
+        <p v-if="pace.status === 'needsBills'" class="text-muted-foreground text-sm">
+          {{ $t('dashboard.widgets.budget.pace.needsBills') }}
+        </p>
+        <p v-else-if="pace.status === 'spent'" class="text-muted-foreground text-sm">
+          {{ $t('dashboard.widgets.budget.pace.spent', { date: formatPaceDay({ day: pace.lastDay }) }) }}
+        </p>
+        <template v-else>
+          <i18n-t
+            scope="global"
+            :keypath="
+              pace.lastDay === today ? 'dashboard.widgets.budget.pace.today' : 'dashboard.widgets.budget.pace.perDay'
+            "
+            tag="p"
+            class="text-sm"
+          >
+            <template #amount>
+              <b class="text-lg leading-tight font-semibold tabular-nums">{{ formatBaseCurrency(pace.dailyAmount) }}</b>
+            </template>
+            <template #date>{{ formatPaceDay({ day: pace.lastDay }) }}</template>
+          </i18n-t>
+          <p class="text-muted-foreground text-xs">{{ $t('dashboard.widgets.budget.pace.guide') }}</p>
+        </template>
+
+        <p v-if="summary.annualOverCount > 0" class="text-app-expense-color mt-1 text-sm">
+          {{
+            $t('dashboard.widgets.budget.pace.annualOver', { count: summary.annualOverCount }, summary.annualOverCount)
+          }}
+        </p>
+
+        <template v-if="paceDay">
+          <div
+            ref="paceChartRef"
+            role="slider"
+            tabindex="0"
+            :aria-label="$t('dashboard.widgets.budget.pace.chartLabel')"
+            aria-valuemin="1"
+            :aria-valuemax="paceDays.length"
+            :aria-valuenow="paceDay.number"
+            :aria-valuetext="
+              $t('dashboard.widgets.budget.pace.chartValue', { date: paceDay.date, amount: paceDay.amount })
+            "
+            :class="
+              cn(
+                'focus-visible:ring-ring/25 relative mt-2 touch-pan-y rounded-md focus-visible:ring-[3px] focus-visible:outline-none',
+                isShort ? 'h-8' : 'h-12',
+              )
+            "
+            @keydown="onPaceKeydown"
+            @pointerdown="onPacePointer"
+            @pointermove="onPacePointer"
+            @pointerleave="onPacePointerLeave"
+            @pointercancel="isPaceTooltipOpen = false"
+            @blur="isPaceTooltipOpen = false"
+          >
+            <!-- An even pace always runs corner to corner, so the drawing holds no amount to mask. -->
+            <svg
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              class="absolute inset-0 size-full overflow-visible"
+              aria-hidden="true"
+            >
+              <path d="M0,0 L100,100 L0,100 Z" class="fill-primary/10" />
+              <line x1="0" y1="100" x2="100" y2="100" class="stroke-border" vector-effect="non-scaling-stroke" />
+              <line
+                x1="0"
+                y1="0"
+                x2="100"
+                y2="100"
+                class="stroke-primary"
+                stroke-width="2"
+                stroke-dasharray="5 4"
+                vector-effect="non-scaling-stroke"
+              />
+            </svg>
+            <span
+              v-if="isPaceTooltipOpen"
+              class="bg-primary border-card pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
+              :style="{ left: `${paceDay.percent}%`, top: `${paceDay.percent}%` }"
+              aria-hidden="true"
+            />
+          </div>
+          <div class="text-muted-foreground mt-1 flex justify-between gap-3 text-xs" aria-hidden="true">
+            <span>{{ paceStartLabel }}</span>
+            <span v-if="paceDays.length > 1">{{ formatPaceDay({ day: paceDays.at(-1)!.day }) }}</span>
+          </div>
+
+          <Teleport to="body">
+            <div
+              v-if="isPaceTooltipOpen"
+              ref="paceTooltipRef"
+              class="pointer-events-none fixed z-50"
+              :style="{ left: `${paceTooltip.x}px`, top: `${paceTooltip.y}px` }"
+              aria-hidden="true"
+            >
+              <ChartTooltip>
+                <ChartTooltipHeader>{{ paceDay.date }}</ChartTooltipHeader>
+                <ChartTooltipRow :label="$t('dashboard.widgets.budget.pace.leftAtDayEnd')" :value="paceDay.amount" />
+              </ChartTooltip>
+            </div>
+          </Teleport>
+        </template>
+      </section>
 
       <dl class="grid gap-1 text-sm">
         <Amount :label="$t('dashboard.widgets.budget.limit')" :amount="summary.everyday.limit" />
@@ -508,10 +730,6 @@ const showHeaderHeadline = computed(() => !!headlineRef.value && !isHeadlineVisi
         />
       </dl>
 
-      <div v-if="!areBillsKnown" class="mt-2 flex items-center justify-between gap-3">
-        <p class="text-warning-text min-w-0 text-sm">{{ $t('dashboard.widgets.budget.billsUnavailable') }}</p>
-        <Button variant="outline" size="xs" class="shrink-0" @click="retry">{{ $t('common.actions.retry') }}</Button>
-      </div>
       <p v-if="summary.outsideBills > 0" class="text-muted-foreground mt-2 text-sm">
         {{ $t('dashboard.widgets.budget.outsideBills', { amount: formatBaseCurrency(summary.outsideBills) }) }}
       </p>

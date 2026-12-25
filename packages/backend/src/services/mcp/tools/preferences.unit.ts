@@ -69,6 +69,7 @@ describe('get_preferences', () => {
           {
             ...budget,
             configurable: {
+              moveToTop: expect.objectContaining({ const: true }),
               sortBy: expect.objectContaining({ enum: ['custom', 'spend-desc', 'spend-asc', 'overspent'] }),
             },
           },
@@ -144,6 +145,58 @@ describe('update_preferences', () => {
     expect(row.settings).toMatchObject({ dashboard: { freePlacement: false, widgets: [{ ...widget, y: 0 }] } });
   });
 
+  it('moves one widget above its column without changing the other column or overwriting private config', async () => {
+    const first = {
+      widgetId: 'cash-flow',
+      id: 'cash-flow',
+      x: 0,
+      y: 0,
+      w: 4,
+      h: 5,
+      config: { includeRecurring: true },
+    };
+    const second = { widgetId: 'balance-trend', id: 'balance-trend', x: 4, y: 0, w: 8, h: 6 };
+    const last = { widgetId: 'budget', id: 'budget', x: 0, y: 5, w: 4, h: 7, config: { custom: 'private' } };
+    const row = mockRow({ dashboard: { widgets: [first, second, last] } });
+    const args = { widget: { ...budget, config: { moveToTop: true } } };
+    const result = parseToolResult({ result: await update.handler(args, writer) });
+    expect(result).toMatchObject({
+      dashboard: {
+        widgets: [
+          { instanceId: 'budget', placement: { x: 0, y: 0, w: 4, h: 7 } },
+          { instanceId: 'balance-trend', placement: { x: 4, y: 0, w: 8, h: 6 } },
+          { instanceId: 'cash-flow', placement: { x: 0, y: 7, w: 4, h: 5 } },
+        ],
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain('private');
+    const expected = [{ ...last, y: 0 }, second, { ...first, y: 7 }];
+    expect(row.settings).toMatchObject({ dashboard: { widgets: expected } });
+    expect(JSON.stringify(row.settings)).not.toContain('moveToTop');
+    await update.handler(args, writer);
+    expect(row.settings).toMatchObject({ dashboard: { widgets: expected } });
+    expect(JSON.stringify(row.settings)).not.toContain('moveToTop');
+  });
+
+  it('moves the requested legacy instance and applies its other settings in the same save', async () => {
+    const row = mockRow({
+      dashboard: { freePlacement: true, widgets: [{ widgetId: 'budget' }, { widgetId: 'budget' }] },
+    });
+    await update.handler(
+      { widget: { ...budget, instanceId: 'budget-2', config: { moveToTop: true, sortBy: 'custom' } } },
+      writer,
+    );
+    expect(row.settings).toMatchObject({
+      dashboard: {
+        widgets: [
+          { id: 'budget-2', x: 0, y: 0, config: { sortBy: 'custom' } },
+          { id: 'budget', x: 0, y: 6 },
+        ],
+      },
+    });
+    expect(row.save).toHaveBeenCalledTimes(1);
+  });
+
   it('targets only the matching instance and preserves the full layout and unrelated config', async () => {
     const first = { widgetId: 'tag-analysis', id: 'tag-analysis', config: { includeTransfers: false } };
     const second = {
@@ -198,6 +251,8 @@ describe('update_preferences', () => {
     { bankSyncHoursUtc: [1.5, 12] },
     { bankSyncHoursUtc: [12] },
     { widget: { ...budget, config: {} } },
+    { widget: { ...budget, config: { moveToTop: 'true' } } },
+    { widget: { ...budget, config: { moveToTop: true, x: 0 } } },
     { widget: { ...budget, config: JSON.parse('{"constructor":"bad"}') } },
     { widget: { ...budget, config: { sortBy: 'invalid' } } },
     { widget: { ...budget, config: { includePlanned: true } } },

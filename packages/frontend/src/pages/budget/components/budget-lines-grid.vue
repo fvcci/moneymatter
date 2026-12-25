@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBudgetToday } from '@/pages/budget/composables/use-budget-today';
 import { addSuggestedBudgetLines, archiveBudgetPlanLine, deleteBudgetLineGroup } from '@/api/budget-plans';
 import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
 import AiUsageBadge from '@/components/common/ai-usage/ai-usage-badge.vue';
@@ -195,7 +196,8 @@ const availableClass = ({ line }: { line: BudgetPlanPeriodViewLine }) =>
     ahead: linePaceOf({ line }).state === 'ahead',
   });
 
-const daysLeft = computed(() => periodProgress(props.view.period).daysLeft);
+const budgetToday = useBudgetToday();
+const daysLeft = computed(() => periodProgress({ ...props.view.period, now: budgetToday.value }).daysLeft);
 
 const isGoalEditorOpen = ref(false);
 const goalLineId = ref<string | null>(null);

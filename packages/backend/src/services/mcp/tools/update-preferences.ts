@@ -8,7 +8,7 @@ export const updatePreferencesTool = defineTool({
   toolset: 'core',
   access: 'write',
   description:
-    'Patch display or bank sync. Use widgetId, instanceId and configurable options from get_preferences for partial config edits. forceIncludeScheduled overrides individual planned and recurring toggles except on Spending pace. Returns updated preferences.',
+    'Patch display or bank sync. Use widgetId, instanceId and configurable options from get_preferences for partial config edits. Set widget.config.moveToTop to true to move it to the top left once. forceIncludeScheduled overrides individual planned and recurring toggles except on Spending pace. Returns updated preferences.',
   input: preferenceInput,
   run: async ({ userId, args }) => {
     const { widget, ...patch } = args;

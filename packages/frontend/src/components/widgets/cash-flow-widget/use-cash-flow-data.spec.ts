@@ -208,6 +208,7 @@ describe('useCashFlowData', () => {
     const { data } = mountData();
 
     await vi.waitFor(() => expect(data.isUpcomingError.value).toBe(true));
+    expect(data.isUpcomingUnavailable.value).toBe(true);
     expect(data.upcoming.value).toBeNull();
     expect(data.currentTotals.value.netFlow).toBe(-600);
 
@@ -215,6 +216,7 @@ describe('useCashFlowData', () => {
     await data.retryUpcoming();
     await flushPromises();
     expect(data.isUpcomingError.value).toBe(false);
+    expect(data.isUpcomingUnavailable.value).toBe(false);
     expect(data.upcoming.value).toEqual({ income: 500, expenses: 0 });
   });
 

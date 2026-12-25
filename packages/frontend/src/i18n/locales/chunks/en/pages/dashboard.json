@@ -403,6 +403,18 @@
         "outsideBills": "Not counted: {amount} in upcoming bills outside your budget lines.",
         "linesOver": "{count} line over budget | {count} lines over budget",
         "total": "Total with annual goals",
+        "pace": {
+          "title": "Daily spending guide",
+          "perDay": "About {amount} a day through {date}",
+          "today": "{amount} for today",
+          "guide": "Based on your everyday budget. Excludes annual and savings goals.",
+          "spent": "Nothing left for everyday spending through {date}.",
+          "needsBills": "The daily pace appears once all upcoming bills load.",
+          "annualOver": "{count} annual goal is over budget and not part of this pace. | {count} annual goals are over budget and not part of this pace.",
+          "chartLabel": "Everyday budget left by day at this pace",
+          "chartValue": "{date}: {amount} left at the end of the day",
+          "leftAtDayEnd": "Left at the end of the day"
+        },
         "annual": {
           "title": "Annual goals",
           "available": "{amount} available",

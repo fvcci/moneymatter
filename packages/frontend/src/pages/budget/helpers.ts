@@ -825,7 +825,9 @@ export const periodProgress = ({
 }) => {
   const totalDays = differenceInCalendarDays(parseISO(endDate), parseISO(startDate));
   const day = Math.min(totalDays, Math.max(0, differenceInCalendarDays(now, parseISO(startDate)) + 1));
-  return { day, totalDays, daysLeft: totalDays - day };
+  // The current day is still available to spend, including the final day.
+  const daysLeft = Math.min(totalDays, Math.max(0, differenceInCalendarDays(parseISO(endDate), now)));
+  return { day, totalDays, daysLeft };
 };
 
 /** Percentage points spent may run ahead of the usual pace before it counts as ahead. */

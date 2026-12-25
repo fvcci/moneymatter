@@ -52,6 +52,7 @@ vi.mock('./use-cash-flow-data', async () => {
       canProject: ref(true),
       upcoming: ref({ income: 200, expenses: 50 }),
       isUpcomingError: ref(false),
+      isUpcomingUnavailable: ref(false),
       estimateRange: ref(null),
     }),
     useRemainingIncomeEstimate: ({ isEnabled }: { isEnabled: () => boolean }) =>
@@ -168,6 +169,7 @@ it('switches the whole widget, including the trend and extra pay, without changi
       },
     },
   });
+  await wrapper.get('[data-value="recorded"]').trigger('click');
   expect(byId('cf-income').text()).toContain('$100');
   expect(byId('cf-expenses').text()).toContain('$150');
   expect(byId('cf-savings-rate').text()).toBe('-50%');

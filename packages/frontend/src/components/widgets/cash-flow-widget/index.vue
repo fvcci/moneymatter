@@ -76,7 +76,9 @@ const {
   isEmpty,
   canProject,
   upcoming,
+  projectionPair,
   isUpcomingError,
+  isUpcomingUnavailable,
   retryUpcoming,
   estimateRange,
 } = useCashFlowData({
@@ -86,7 +88,20 @@ const {
   includeRecurring,
 });
 
-const mode = ref('recorded');
+const pickedMode = ref<string | null>(null);
+
+// While a projection loads the tab stays put, so retrying a failed one doesn't blank the recorded figures.
+const defaultMode = computed<string>((previous) => {
+  if (upcoming.value) return 'projected';
+  if (isUpcomingUnavailable.value) return 'recorded';
+  return previous ?? 'projected';
+});
+const mode = computed({
+  get: () => pickedMode.value ?? defaultMode.value,
+  set: (value) => {
+    pickedMode.value = value;
+  },
+});
 const isProjected = computed(() => canProject.value && mode.value === 'projected');
 const projection = useTemplateRef<InstanceType<typeof ProjectedCashFlow>>('projection');
 const displayedTotals = computed(() => (isProjected.value ? projection.value?.projectedTotals : currentTotals.value));
@@ -300,8 +315,8 @@ const savingsLineLabel = computed(() => {
               v-show="isProjected"
               ref="projection"
               :period="selectedPeriod"
-              :posted="currentTotals"
-              :upcoming="upcoming"
+              :posted="projectionPair?.posted ?? currentTotals"
+              :upcoming="projectionPair?.upcoming ?? upcoming"
               :has-error="isUpcomingError"
               :estimate-range="estimateRange"
               :excluded-category-ids="excludedCategoryIds"
