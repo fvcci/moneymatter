@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { getCashFlow } from '@/api/stats';
 import { loadTransactions } from '@/api/transactions';
-import type { DashboardWidgetConfig } from '@/api/user-settings';
 import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
+import { getTransactionLegs } from '@/common/utils/transaction-legs';
+import { buildDescendantMap } from '@/components/common/category-exclusions/helpers';
+import ExcludeCategoriesMenu from '@/components/common/category-exclusions/exclude-categories-menu.vue';
+import ExcludedCountBadge from '@/components/common/category-exclusions/excluded-count-badge.vue';
+import { useCategoryExclusionsConfig } from '@/components/common/category-exclusions/use-category-exclusions-config';
 import {
   ChartTooltip,
   ChartTooltipDivider,
@@ -26,7 +30,7 @@ import { useElementSize } from '@vueuse/core';
 import { area, line, scaleLinear } from 'd3';
 import { addDays, format, subMonths } from 'date-fns';
 import { storeToRefs } from 'pinia';
-import { type Ref, computed, inject, ref, useTemplateRef, watch } from 'vue';
+import { computed, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import EmptyState from '../components/empty-state.vue';
@@ -90,21 +94,17 @@ const { addErrorNotification, addSuccessNotification } = useNotificationCenter()
 const { format: formatLocal } = useDateLocale();
 const { formatBaseCurrency, formatWholeBaseCurrency, formatCompactBaseCurrency } = useFormatCurrency();
 const { isAppInitialized } = storeToRefs(useRootStore());
-const { categoriesMap } = storeToRefs(useCategoriesStore());
+const { categoriesMap, formattedCategories } = storeToRefs(useCategoriesStore());
 const { byId: payeesById } = usePayeeLookup();
 
+const { widgetConfigRef, saveWidgetConfig, excludedCategoryIds, persistExcludedCategories } =
+  useCategoryExclusionsConfig();
 const { data: userSettings, isPending: isSettingsPending } = useUserSettings();
 const payday = computed(() => userSettings.value?.payday ?? 1);
 const isReady = computed(() => isAppInitialized.value && !isSettingsPending.value);
 
 const now = new Date();
 const payMonth = computed(() => getPayMonth({ now, payday: payday.value }));
-
-const widgetConfigRef = inject<Ref<DashboardWidgetConfig> | null>('dashboard-widget-config', null);
-const saveWidgetConfig = inject<((params: { id: string; config: Record<string, unknown> }) => Promise<void>) | null>(
-  'dashboard-save-widget-config',
-  null,
-);
 
 const pendingConfig = ref<Partial<{ compare: CompareMode; spikePercent: number }>>({});
 const compareMode = computed<CompareMode>(
@@ -141,14 +141,19 @@ const setSpikePercent = async ({ value }: { value: number }) => {
 
 const { includePlanned } = useIncludePlannedConfig({ defaultValue: INCLUDE_PLANNED_DEFAULT });
 
+const excludedParam = computed(() =>
+  excludedCategoryIds.value.length ? [...excludedCategoryIds.value].sort() : undefined,
+);
+const paceKey = computed(() => [...VUE_QUERY_CACHE_KEYS.widgetSpendingPace, excludedParam.value]);
 const cashFlowRange = computed(() => ({
   from: subMonths(payMonth.value.start, COMPARISON_MONTHS),
   to: payMonth.value.end,
   granularity: 'daily' as const,
+  excludedCategoryIds: excludedParam.value,
 }));
 
 const { data, isFetching, isError, error, refetch } = useQuery({
-  queryKey: computed(() => [...VUE_QUERY_CACHE_KEYS.widgetSpendingPace, format(payMonth.value.start, 'yyyy-MM-dd')]),
+  queryKey: computed(() => [...paceKey.value, format(payMonth.value.start, 'yyyy-MM-dd')]),
   queryFn: () => getCashFlow({ ...cashFlowRange.value, excludePlanned: true }),
   staleTime: Infinity,
   enabled: isReady,
@@ -159,11 +164,7 @@ const {
   isFetching: isPlannedFetching,
   error: plannedError,
 } = useQuery({
-  queryKey: computed(() => [
-    ...VUE_QUERY_CACHE_KEYS.widgetSpendingPace,
-    'planned',
-    format(payMonth.value.start, 'yyyy-MM-dd'),
-  ]),
+  queryKey: computed(() => [...paceKey.value, 'planned', format(payMonth.value.start, 'yyyy-MM-dd')]),
   queryFn: () => getCashFlow(cashFlowRange.value),
   staleTime: Infinity,
   enabled: computed(() => isReady.value && includePlanned.value),
@@ -329,24 +330,32 @@ const spikeDate = computed<string | null>(() => {
 });
 
 const { data: spikeTransactions, error: spikeError } = useQuery({
-  queryKey: computed(() => [...VUE_QUERY_CACHE_KEYS.widgetSpendingPace, 'spike', spikeDate.value]),
+  queryKey: computed(() => [...paceKey.value, 'spike', spikeDate.value]),
   queryFn: () =>
     loadTransactions({
       from: new Date(`${spikeDate.value}T00:00:00`).toISOString(),
       to: new Date(`${spikeDate.value}T23:59:59.999`).toISOString(),
       transactionType: TRANSACTION_TYPES.expense,
+      excludedCategoryIds: excludedParam.value,
       excludeTransfer: true,
       isPlanned: false,
       sortBy: TRANSACTION_SORT_FIELD.refAmount,
       order: SORT_DIRECTIONS.desc,
       limit: SPIKE_TOP_TRANSACTIONS,
     }),
-  enabled: computed(() => !!spikeDate.value),
+  enabled: computed(() => isReady.value && !!spikeDate.value),
   staleTime: Infinity,
 });
 
 watch(spikeError, (value) => {
   if (value) captureException({ error: value, context: { scope: `${SENTRY_SCOPE}:spike` } });
+});
+
+// The transaction endpoint excludes by main category. Cash flow also excludes individual splits.
+const excludedSpikeCategories = computed(() => {
+  if (!excludedParam.value) return new Set<string>();
+  const descendants = buildDescendantMap({ categories: formattedCategories.value });
+  return new Set(excludedParam.value.flatMap((id) => [id, ...(descendants[id] ?? [])]));
 });
 
 const spikeBreakdown = computed(() => {
@@ -357,15 +366,27 @@ const spikeBreakdown = computed(() => {
     date: formatLocal(addDays(payMonth.value.prevStart, day), 'MMM d'),
   });
   if (!items) return { title, rows: null };
-  const amounts = items.map((tx) => Math.abs(tx.refAmount));
+  const hidden = excludedSpikeCategories.value;
+  const contributors = items
+    .map((tx) => {
+      if (!hidden.size || !tx.splits?.length) return { tx, amount: Math.abs(tx.refAmount) };
+      const amount = getTransactionLegs({ transaction: tx })
+        .filter((leg) => !hidden.has(leg.categoryId))
+        .reduce((sum, leg) => sum + leg.refAmount, 0);
+      return { tx, amount: Math.abs(amount) };
+    })
+    .filter(({ amount }) => amount > 0)
+    .sort((a, b) => b.amount - a.amount);
+  if (!contributors.length) return null;
+  const amounts = contributors.map(({ amount }) => amount);
   const count = spikeContributorsCount({ amounts, dayTotal: split.value.fullMonths.at(-1)?.[day] ?? 0 });
   return {
     title,
-    rows: items.slice(0, count).map((tx, i) => ({
+    rows: contributors.slice(0, count).map(({ tx, amount }) => ({
       id: tx.id,
       label:
         (tx.payeeId && payeesById.value.get(tx.payeeId)?.name) || tx.note || categoriesMap.value[tx.categoryId]?.name,
-      value: formatWholeBaseCurrency(amounts[i]!),
+      value: formatWholeBaseCurrency(amount),
     })),
   };
 });
@@ -394,18 +415,27 @@ const hover = computed(() => {
   };
 });
 
-const isInitialLoading = computed(() => !data.value && (isFetching.value || !isReady.value));
+const isInitialLoading = computed(() => !isReady.value || (!data.value && isFetching.value));
 const isEmpty = computed(() => !hasHistory.value && pace.value.spent === 0);
 </script>
 
 <template>
   <WidgetWrapper class="@container" :is-fetching="isFetching || isPlannedFetching">
-    <template #title>{{ $t('dashboard.widgets.registry.spendingPace.name') }}</template>
+    <template #title>
+      <span class="inline-flex items-center gap-1">
+        {{ $t('dashboard.widgets.registry.spendingPace.name') }}
+        <ExcludedCountBadge
+          v-if="excludedCategoryIds.length"
+          :count="excludedCategoryIds.length"
+          test-id="sp-excluded-badge"
+        />
+      </span>
+    </template>
 
-    <template v-if="!isInitialLoading && !isError && !isEmpty" #action>
+    <template v-if="isReady && widgetConfigRef" #action>
       <div class="flex items-center gap-1">
         <PillTabs
-          v-if="!isShort"
+          v-if="!isShort && !isInitialLoading && !isError && !isEmpty"
           :items="compareTabs"
           :model-value="compareMode"
           :disabled="!hasHistory"
@@ -413,14 +443,20 @@ const isEmpty = computed(() => !hasHistory.value && pace.value.spent === 0);
           class="[&_button]:px-2 [&_button]:text-xs"
           @update:model-value="(value) => saveConfig({ patch: { compare: parseCompareMode({ value }) } })"
         />
-        <SpendingPaceSettingsPopover
-          :spike-percent="spikePercent"
-          :compare-tabs="isShort ? compareTabs : undefined"
-          :compare-mode="compareMode"
-          :compare-disabled="!hasHistory"
-          @update:spike-percent="(value) => setSpikePercent({ value })"
-          @update:compare-mode="(value) => saveConfig({ patch: { compare: parseCompareMode({ value }) } })"
-        />
+        <ExcludeCategoriesMenu
+          :excluded-category-ids="excludedCategoryIds"
+          test-id-prefix="sp"
+          @save="persistExcludedCategories"
+        >
+          <SpendingPaceSettingsPopover
+            :spike-percent="spikePercent"
+            :compare-tabs="isShort ? compareTabs : undefined"
+            :compare-mode="compareMode"
+            :compare-disabled="!hasHistory"
+            @update:spike-percent="(value) => setSpikePercent({ value })"
+            @update:compare-mode="(value) => saveConfig({ patch: { compare: parseCompareMode({ value }) } })"
+          />
+        </ExcludeCategoriesMenu>
       </div>
     </template>
 

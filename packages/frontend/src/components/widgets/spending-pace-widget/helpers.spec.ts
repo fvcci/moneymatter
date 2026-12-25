@@ -1,4 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { getCashFlow } from '@/api/stats';
+import { loadTransactions } from '@/api/transactions';
+import { ChartTooltipRow } from '@/components/common/charts/chart-tooltip';
+import type { RecordId } from '@bt/shared/types';
+import { createTestingPinia } from '@pinia/testing';
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
+import { buildSystemExpenseTransaction } from '@tests/mocks';
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ref } from 'vue';
+import { createI18n } from 'vue-i18n';
 
 import {
   comparisonCumulative,
@@ -13,6 +23,7 @@ import {
   toneOf,
   upcomingPlannedExpenses,
 } from './helpers';
+import SpendingPace from './index.vue';
 
 const month = ({ length, perDay, firstDay = perDay }: { length: number; perDay: number; firstDay?: number }) =>
   Array.from({ length }, (_, i) => (i === 0 ? firstDay : perDay));
@@ -331,5 +342,181 @@ describe('spikeContributorsCount', () => {
 
   it('keeps every amount when they never reach the coverage', () => {
     expect(spikeContributorsCount({ amounts: [50, 40, 30], dayTotal: 500 })).toBe(3);
+  });
+});
+
+vi.mock('@/api/stats', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/stats')>()),
+  getCashFlow: vi.fn(),
+}));
+vi.mock('@/api/transactions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/transactions')>()),
+  loadTransactions: vi.fn(),
+}));
+vi.mock('@vueuse/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@vueuse/core')>()),
+  useElementSize: () => ({ width: ref(300), height: ref(100) }),
+}));
+vi.mock('@/composable/data-queries/payees', () => ({ usePayeeLookup: () => ({ byId: ref(new Map()) }) }));
+const settingsPending = ref(false);
+vi.mock('@/composable/data-queries/user-settings', () => ({
+  useUserSettings: () => ({ data: ref({}), isPending: settingsPending }),
+}));
+vi.mock('@/stores', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores')>()),
+  useRootStore: () => ({ isAppInitialized: ref(true) }),
+  useCategoriesStore: () => ({
+    formattedCategories: ref([{ id: 'group', name: 'Group', subCategories: [{ id: 'child', name: 'Child' }] }]),
+    categoriesMap: ref({ group: { id: 'group', name: 'Group' }, child: { id: 'child', name: 'Child' } }),
+  }),
+}));
+
+describe('Spending Pace category exclusions', () => {
+  const totals = { income: 0, expenses: 0, netFlow: 0, savingsRate: 0 };
+  const mountWidget = () => {
+    const widget = ref({
+      id: 'pace',
+      widgetId: 'spending-pace',
+      config: { compare: 'last', includePlanned: true, spikePercent: 15, excludedCategoryIds: [] as string[] },
+    });
+    const save = vi.fn(async ({ config }) => {
+      Object.assign(widget.value.config, config);
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = mount(SpendingPace, {
+      global: {
+        provide: { 'dashboard-widget-config': widget, 'dashboard-save-widget-config': save },
+        plugins: [
+          createTestingPinia({ createSpy: vi.fn }),
+          [VueQueryPlugin, { queryClient }],
+          createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false }),
+        ],
+        stubs: {
+          WidgetSettingsPopover: { template: '<div><slot /></div>' },
+          ResponsiveDialog: { props: ['open'], template: '<div v-if="open"><slot /><slot name="footer" /></div>' },
+          ScrollArea: { template: '<div><slot /></div>' },
+          DesktopOnlyTooltip: { template: '<span><slot /></span>' },
+          CategoryCircle: true,
+          SlidingPanels: { template: '<div><slot name="main" /><slot name="spikes" /></div>' },
+          InputField: true,
+          ResponsiveTooltip: true,
+        },
+      },
+    });
+    return { wrapper, widget, save };
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.resetAllMocks();
+    settingsPending.value = false;
+  });
+
+  it('saves the group and its children, then lets the user clear them on an empty chart', async () => {
+    vi.mocked(getCashFlow).mockResolvedValue({ periods: [], totals });
+    const { wrapper, save } = mountWidget();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="sp-excluded-badge"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="sp-exclude-categories-btn"]').trigger('click');
+    await wrapper.get('[data-testid="ec-row-group"]').trigger('click');
+    await wrapper.get('[data-testid="ec-save-btn"]').trigger('click');
+    await flushPromises();
+    expect(save).toHaveBeenCalledWith({ id: 'pace', config: { excludedCategoryIds: ['group', 'child'] } });
+    expect(wrapper.get('[data-testid="sp-excluded-badge"]').text()).toBe('2');
+    await wrapper.get('[data-testid="sp-exclude-categories-btn"]').trigger('click');
+    await wrapper.get('[data-testid="ec-clear-all"]').trigger('click');
+    await wrapper.get('[data-testid="ec-save-btn"]').trigger('click');
+    expect(save).toHaveBeenLastCalledWith({ id: 'pace', config: { excludedCategoryIds: [] } });
+    await wrapper.get('[data-testid="sp-include-planned-switch"]').trigger('click');
+    expect(save).toHaveBeenLastCalledWith({ id: 'pace', config: { includePlanned: false } });
+    expect(wrapper.text()).toContain('dashboard.widgets.spendingPace.settings.spikes.title');
+    wrapper.unmount();
+  });
+
+  it('ignores late results after switching to a saved filter', async () => {
+    vi.setSystemTime(new Date(2026, 2, 5));
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof getCashFlow>>>();
+    vi.mocked(getCashFlow).mockImplementation(({ excludedCategoryIds }) =>
+      excludedCategoryIds ? Promise.resolve({ periods: [], totals }) : pending.promise,
+    );
+    const { wrapper, widget } = mountWidget();
+    await flushPromises();
+    expect(getCashFlow).toHaveBeenCalledTimes(2);
+    widget.value.config.excludedCategoryIds = ['group'];
+    await flushPromises();
+    expect(wrapper.text()).toContain('dashboard.widgets.emptyState');
+    pending.resolve({
+      periods: [{ periodStart: '2026-03-01', periodEnd: '2026-03-01', expenses: 10, netFlow: -10, income: 0 }],
+      totals,
+    });
+    await flushPromises();
+    expect(wrapper.text()).toContain('dashboard.widgets.emptyState');
+    widget.value.config.excludedCategoryIds = [];
+    await flushPromises();
+    expect(wrapper.find('.touch-pan-y').exists()).toBe(true);
+    expect(getCashFlow).toHaveBeenCalledTimes(4);
+    wrapper.unmount();
+  });
+
+  it('waits for settings and scopes daily history, plans and the same spike date to each selection', async () => {
+    vi.setSystemTime(new Date(2026, 2, 5));
+    settingsPending.value = true;
+    vi.mocked(getCashFlow).mockResolvedValue({
+      periods: [{ periodStart: '2026-02-16', periodEnd: '2026-02-16', expenses: 10, netFlow: -10, income: 0 }],
+      totals,
+    });
+    const transaction = buildSystemExpenseTransaction({ amount: 90, refAmount: 90, note: 'Mixed purchase' });
+    transaction.splits = [
+      {
+        id: 'split' as RecordId,
+        transactionId: transaction.id,
+        userId: transaction.userId,
+        categoryId: 'child' as RecordId,
+        amount: 80,
+        refAmount: 80,
+        note: null,
+      },
+    ];
+    vi.mocked(loadTransactions).mockResolvedValue([transaction]);
+    const { wrapper, widget } = mountWidget();
+    await flushPromises();
+    expect(getCashFlow).not.toHaveBeenCalled();
+    widget.value.config.excludedCategoryIds = ['group'];
+    settingsPending.value = false;
+    await flushPromises();
+
+    const plot = wrapper.get('.touch-pan-y');
+    vi.spyOn(plot.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 100));
+    plot.element.dispatchEvent(new PointerEvent('pointermove', { clientX: 150 }));
+    await flushPromises();
+
+    for (const excludedCategoryIds of [['group'], ['child'], undefined]) {
+      widget.value.config.excludedCategoryIds = excludedCategoryIds ?? [];
+      await flushPromises();
+      const range = {
+        from: new Date(2025, 11, 1),
+        to: new Date(2026, 2, 31, 23, 59, 59, 999),
+        granularity: 'daily',
+        excludedCategoryIds,
+      };
+      expect(getCashFlow).toHaveBeenCalledWith(expect.objectContaining({ ...range, excludePlanned: true }));
+      expect(getCashFlow).toHaveBeenCalledWith(range);
+      expect(loadTransactions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          from: new Date(2026, 1, 16).toISOString(),
+          excludedCategoryIds,
+          isPlanned: false,
+          limit: 3,
+        }),
+      );
+      const purchase = wrapper
+        .findAllComponents(ChartTooltipRow)
+        .find((row) => row.props('label') === 'Mixed purchase');
+      expect(purchase?.props('value')).toContain(excludedCategoryIds ? '10' : '90');
+      vi.mocked(getCashFlow).mockClear();
+      vi.mocked(loadTransactions).mockClear();
+    }
+    wrapper.unmount();
   });
 });
