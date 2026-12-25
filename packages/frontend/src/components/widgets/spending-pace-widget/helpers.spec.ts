@@ -7,7 +7,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { buildSystemExpenseTransaction } from '@tests/mocks';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { createI18n } from 'vue-i18n';
 
 import {
@@ -359,25 +359,39 @@ vi.mock('@vueuse/core', async (importOriginal) => ({
 }));
 vi.mock('@/composable/data-queries/payees', () => ({ usePayeeLookup: () => ({ byId: ref(new Map()) }) }));
 const settingsPending = ref(false);
+const settingsError = ref(false);
+const settings = ref<{ savingsCategoryIds?: string[] } | undefined>({});
+const refetchSettings = vi.fn();
+const childUnderGroup = ref(true);
+const child = { id: 'child', name: 'Child' };
 vi.mock('@/composable/data-queries/user-settings', () => ({
-  useUserSettings: () => ({ data: ref({}), isPending: settingsPending }),
+  useUserSettings: () => ({
+    data: settings,
+    isPending: settingsPending,
+    isError: settingsError,
+    refetch: refetchSettings,
+  }),
 }));
 vi.mock('@/stores', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/stores')>()),
   useRootStore: () => ({ isAppInitialized: ref(true) }),
-  useCategoriesStore: () => ({
-    formattedCategories: ref([{ id: 'group', name: 'Group', subCategories: [{ id: 'child', name: 'Child' }] }]),
-    categoriesMap: ref({ group: { id: 'group', name: 'Group' }, child: { id: 'child', name: 'Child' } }),
-  }),
+  useCategoriesStore: () =>
+    reactive({
+      formattedCategories: computed(() => [
+        { id: 'group', name: 'Group', subCategories: childUnderGroup.value ? [child] : [] },
+        { id: 'other', name: 'Other', subCategories: childUnderGroup.value ? [] : [child] },
+      ]),
+      categoriesMap: ref({ group: { id: 'group', name: 'Group' }, child, other: { id: 'other', name: 'Other' } }),
+    }),
 }));
 
 describe('Spending Pace category exclusions', () => {
   const totals = { income: 0, expenses: 0, netFlow: 0, savingsRate: 0 };
-  const mountWidget = () => {
+  const mountWidget = (excludedCategoryIds: string[] = []) => {
     const widget = ref({
       id: 'pace',
       widgetId: 'spending-pace',
-      config: { compare: 'last', includePlanned: true, spikePercent: 15, excludedCategoryIds: [] as string[] },
+      config: { compare: 'last', includePlanned: true, spikePercent: 15, excludedCategoryIds },
     });
     const save = vi.fn(async ({ config }) => {
       Object.assign(widget.value.config, config);
@@ -406,11 +420,61 @@ describe('Spending Pace category exclusions', () => {
     return { wrapper, widget, save };
   };
 
+  const mockSpikeDay = (expenses: number) => {
+    vi.setSystemTime(new Date(2026, 2, 5));
+    vi.mocked(getCashFlow).mockResolvedValue({
+      periods: [{ periodStart: '2026-02-16', periodEnd: '2026-02-16', expenses, netFlow: -expenses, income: 0 }],
+      totals,
+    });
+  };
+
+  const hoverSpike = async (wrapper: ReturnType<typeof mountWidget>['wrapper']) => {
+    await flushPromises();
+    const plot = wrapper.get('.touch-pan-y');
+    vi.spyOn(plot.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 100));
+    plot.element.dispatchEvent(new PointerEvent('pointermove', { clientX: 150 }));
+    await flushPromises();
+  };
+
+  const splitPurchase = ({
+    categoryId,
+    amount,
+    splitCategoryId,
+    splitAmount,
+  }: {
+    categoryId: string;
+    amount: number;
+    splitCategoryId: string;
+    splitAmount: number;
+  }) => {
+    const transaction = buildSystemExpenseTransaction({
+      categoryId: categoryId as RecordId,
+      amount,
+      refAmount: amount,
+      note: 'Mixed purchase',
+    });
+    transaction.splits = [
+      {
+        id: 'split' as RecordId,
+        transactionId: transaction.id,
+        userId: transaction.userId,
+        categoryId: splitCategoryId as RecordId,
+        amount: splitAmount,
+        refAmount: splitAmount,
+        note: null,
+      },
+    ];
+    return transaction;
+  };
+
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.resetAllMocks();
     settingsPending.value = false;
+    settingsError.value = false;
+    settings.value = {};
+    childUnderGroup.value = true;
   });
 
   it('saves the group and its children, then lets the user clear them on an empty chart', async () => {
@@ -460,36 +524,17 @@ describe('Spending Pace category exclusions', () => {
   });
 
   it('waits for settings and scopes daily history, plans and the same spike date to each selection', async () => {
-    vi.setSystemTime(new Date(2026, 2, 5));
+    mockSpikeDay(10);
     settingsPending.value = true;
-    vi.mocked(getCashFlow).mockResolvedValue({
-      periods: [{ periodStart: '2026-02-16', periodEnd: '2026-02-16', expenses: 10, netFlow: -10, income: 0 }],
-      totals,
-    });
-    const transaction = buildSystemExpenseTransaction({ amount: 90, refAmount: 90, note: 'Mixed purchase' });
-    transaction.splits = [
-      {
-        id: 'split' as RecordId,
-        transactionId: transaction.id,
-        userId: transaction.userId,
-        categoryId: 'child' as RecordId,
-        amount: 80,
-        refAmount: 80,
-        note: null,
-      },
-    ];
-    vi.mocked(loadTransactions).mockResolvedValue([transaction]);
+    vi.mocked(loadTransactions).mockResolvedValue([
+      splitPurchase({ categoryId: 'other', amount: 90, splitCategoryId: 'child', splitAmount: 80 }),
+    ]);
     const { wrapper, widget } = mountWidget();
     await flushPromises();
     expect(getCashFlow).not.toHaveBeenCalled();
     widget.value.config.excludedCategoryIds = ['group'];
     settingsPending.value = false;
-    await flushPromises();
-
-    const plot = wrapper.get('.touch-pan-y');
-    vi.spyOn(plot.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 100));
-    plot.element.dispatchEvent(new PointerEvent('pointermove', { clientX: 150 }));
-    await flushPromises();
+    await hoverSpike(wrapper);
 
     for (const excludedCategoryIds of [['group'], ['child'], undefined]) {
       widget.value.config.excludedCategoryIds = excludedCategoryIds ?? [];
@@ -505,11 +550,13 @@ describe('Spending Pace category exclusions', () => {
       expect(loadTransactions).toHaveBeenCalledWith(
         expect.objectContaining({
           from: new Date(2026, 1, 16).toISOString(),
-          excludedCategoryIds,
           isPlanned: false,
-          limit: 3,
+          offset: 0,
         }),
       );
+      const [request] = vi.mocked(loadTransactions).mock.calls[0]!;
+      expect(request).not.toHaveProperty('excludedCategoryIds');
+      if (!excludedCategoryIds) expect(request.limit).toBe(3);
       const purchase = wrapper
         .findAllComponents(ChartTooltipRow)
         .find((row) => row.props('label') === 'Mixed purchase');
@@ -517,6 +564,101 @@ describe('Spending Pace category exclusions', () => {
       vi.mocked(getCashFlow).mockClear();
       vi.mocked(loadTransactions).mockClear();
     }
+    wrapper.unmount();
+  });
+
+  it('shows a settings failure and retries settings before requesting either series', async () => {
+    settings.value = undefined;
+    settingsError.value = true;
+    vi.mocked(getCashFlow).mockResolvedValue({ periods: [], totals });
+    const { wrapper, widget } = mountWidget();
+    await flushPromises();
+    expect(wrapper.text()).toContain('dashboard.widgets.spendingPace.loadFailed');
+    expect(getCashFlow).not.toHaveBeenCalled();
+    expect(loadTransactions).not.toHaveBeenCalled();
+    await wrapper.get('button').trigger('click');
+    expect(refetchSettings).toHaveBeenCalledTimes(1);
+    expect(getCashFlow).not.toHaveBeenCalled();
+
+    widget.value.config.excludedCategoryIds = ['group'];
+    settings.value = {};
+    settingsError.value = false;
+    await flushPromises();
+    expect(getCashFlow).toHaveBeenCalledTimes(2);
+    for (const [params] of vi.mocked(getCashFlow).mock.calls) {
+      expect(params.excludedCategoryIds).toEqual(['group']);
+    }
+    expect(wrapper.text()).toContain('dashboard.widgets.emptyState');
+    wrapper.unmount();
+  });
+
+  it('refreshes both series and unsplit spike rows when a child moves or its new parent becomes savings', async () => {
+    mockSpikeDay(100);
+    vi.mocked(loadTransactions).mockResolvedValue([
+      buildSystemExpenseTransaction({
+        categoryId: 'child' as RecordId,
+        amount: 90,
+        refAmount: 90,
+        note: 'Moved expense',
+      }),
+      buildSystemExpenseTransaction({ amount: 10, refAmount: 10, note: 'Visible expense' }),
+    ]);
+    const { wrapper } = mountWidget(['group']);
+    await hoverSpike(wrapper);
+    expect(wrapper.text()).not.toContain('Moved expense');
+    expect(wrapper.text()).toContain('Visible expense');
+
+    childUnderGroup.value = false;
+    await flushPromises();
+    expect(getCashFlow).toHaveBeenCalledTimes(4);
+    expect(loadTransactions).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain('Moved expense');
+
+    settings.value = { savingsCategoryIds: ['other'] };
+    await flushPromises();
+    expect(getCashFlow).toHaveBeenCalledTimes(6);
+    expect(loadTransactions).toHaveBeenCalledTimes(3);
+    expect(wrapper.text()).not.toContain('Moved expense');
+    expect(wrapper.text()).toContain('Visible expense');
+    expect(wrapper.get('[data-testid="sp-excluded-badge"]').text()).toBe('1');
+    wrapper.unmount();
+  });
+
+  it('ranks visible shares across pages and uses the visible split label when the main category is savings', async () => {
+    mockSpikeDay(154);
+    settings.value = { savingsCategoryIds: ['group'] };
+    const hidden = buildSystemExpenseTransaction({
+      categoryId: 'child' as RecordId,
+      amount: 40,
+      refAmount: 40,
+      note: 'Savings only',
+    });
+    const first = [
+      splitPurchase({ categoryId: 'child', amount: 400, splitCategoryId: 'other', splitAmount: 38 }),
+      splitPurchase({ categoryId: 'other', amount: 300, splitCategoryId: 'child', splitAmount: 263 }),
+      hidden,
+      buildSystemExpenseTransaction({ amount: 40, refAmount: 40, note: 'Fourth purchase' }),
+    ];
+    const later = buildSystemExpenseTransaction({ amount: 39, refAmount: 39, note: 'Next page' });
+    vi.mocked(loadTransactions)
+      .mockImplementationOnce(async ({ limit }) => [
+        ...first,
+        ...Array.from({ length: limit! - first.length }, () => hidden),
+      ])
+      .mockResolvedValueOnce([later]);
+    const { wrapper } = mountWidget();
+    await hoverSpike(wrapper);
+
+    const calls = vi.mocked(loadTransactions).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[1]![0].offset).toBe(calls[0]![0].limit);
+    const rows = wrapper.findAllComponents(ChartTooltipRow).filter((row) => row.props('valueClass'));
+    expect(rows.map((row) => row.props('label'))).toEqual(['Fourth purchase', 'Next page', 'Other']);
+    expect(rows.map((row) => row.props('value'))).toEqual([
+      expect.stringContaining('40'),
+      expect.stringContaining('39'),
+      expect.stringContaining('38'),
+    ]);
     wrapper.unmount();
   });
 });

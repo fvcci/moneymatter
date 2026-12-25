@@ -66,6 +66,7 @@ const AXIS_DAYS = [1, 8, 15, 22, 29];
 const AXIS_TODAY_GAP_DAYS = 2;
 const TOOLTIP_OFFSET_PX = 10;
 const SPIKE_TOP_TRANSACTIONS = 3;
+const SPIKE_PAGE_SIZE = 1000;
 
 const TONES: Record<PaceTone, { stroke: string; fill: string; border: string; pill: string }> = {
   over: {
@@ -99,9 +100,16 @@ const { byId: payeesById } = usePayeeLookup();
 
 const { widgetConfigRef, saveWidgetConfig, excludedCategoryIds, persistExcludedCategories } =
   useCategoryExclusionsConfig();
-const { data: userSettings, isPending: isSettingsPending } = useUserSettings();
+const {
+  data: userSettings,
+  isPending: isSettingsPending,
+  isError: isSettingsError,
+  refetch: refetchSettings,
+} = useUserSettings();
 const payday = computed(() => userSettings.value?.payday ?? 1);
-const isReady = computed(() => isAppInitialized.value && !isSettingsPending.value);
+const isReady = computed(
+  () => isAppInitialized.value && !isSettingsPending.value && !isSettingsError.value && !!userSettings.value,
+);
 
 const now = new Date();
 const payMonth = computed(() => getPayMonth({ now, payday: payday.value }));
@@ -144,7 +152,15 @@ const { includePlanned } = useIncludePlannedConfig({ defaultValue: INCLUDE_PLANN
 const excludedParam = computed(() =>
   excludedCategoryIds.value.length ? [...excludedCategoryIds.value].sort() : undefined,
 );
-const paceKey = computed(() => [...VUE_QUERY_CACHE_KEYS.widgetSpendingPace, excludedParam.value]);
+// Cash flow expands both lists on the server. A category can move into or out of a hidden
+// group without changing either saved list, so key every series by the current descendants.
+const hiddenCategoryIds = computed(() => {
+  const ids = [...excludedCategoryIds.value, ...(userSettings.value?.savingsCategoryIds ?? [])];
+  if (!ids.length) return [];
+  const descendants = buildDescendantMap({ categories: formattedCategories.value });
+  return [...new Set(ids.flatMap((id) => [id, ...(descendants[id] ?? [])]))].sort();
+});
+const paceKey = computed(() => [...VUE_QUERY_CACHE_KEYS.widgetSpendingPace, hiddenCategoryIds.value]);
 const cashFlowRange = computed(() => ({
   from: subMonths(payMonth.value.start, COMPARISON_MONTHS),
   to: payMonth.value.end,
@@ -329,20 +345,62 @@ const spikeDate = computed<string | null>(() => {
   return format(addDays(payMonth.value.prevStart, day), 'yyyy-MM-dd');
 });
 
-const { data: spikeTransactions, error: spikeError } = useQuery({
+const { data: spikeContributors, error: spikeError } = useQuery({
   queryKey: computed(() => [...paceKey.value, 'spike', spikeDate.value]),
-  queryFn: () =>
-    loadTransactions({
-      from: new Date(`${spikeDate.value}T00:00:00`).toISOString(),
-      to: new Date(`${spikeDate.value}T23:59:59.999`).toISOString(),
-      transactionType: TRANSACTION_TYPES.expense,
-      excludedCategoryIds: excludedParam.value,
-      excludeTransfer: true,
-      isPlanned: false,
-      sortBy: TRANSACTION_SORT_FIELD.refAmount,
-      order: SORT_DIRECTIONS.desc,
-      limit: SPIKE_TOP_TRANSACTIONS,
-    }),
+  queryFn: async ({ signal }) => {
+    const date = spikeDate.value;
+    if (!date) return [];
+    const hidden = new Set(hiddenCategoryIds.value);
+    const from = new Date(`${date}T00:00:00`).toISOString();
+    const to = new Date(`${date}T23:59:59.999`).toISOString();
+    const limit = hidden.size ? SPIKE_PAGE_SIZE : SPIKE_TOP_TRANSACTIONS;
+    const contributors: {
+      id: string;
+      payeeId?: string | null;
+      note: string | null;
+      categoryId: string;
+      amount: number;
+    }[] = [];
+
+    // The API filters whole purchases by main category and ranks by gross amount. A hidden
+    // purchase can have a visible split, and a later page can contain the largest visible share.
+    for (let offset = 0; ; offset += limit) {
+      const page = await loadTransactions({
+        from,
+        to,
+        transactionType: TRANSACTION_TYPES.expense,
+        excludeTransfer: true,
+        isPlanned: false,
+        sortBy: TRANSACTION_SORT_FIELD.refAmount,
+        order: SORT_DIRECTIONS.desc,
+        limit,
+        offset,
+      });
+      signal.throwIfAborted();
+
+      for (const transaction of page) {
+        const visible = hidden.size
+          ? getTransactionLegs({ transaction }).filter((leg) => !hidden.has(leg.categoryId) && leg.refAmount !== 0)
+          : [transaction];
+        const first = visible[0];
+        if (!first) continue;
+        const amount = Math.abs(visible.reduce((sum, leg) => sum + leg.refAmount, 0));
+        if (!amount) continue;
+        contributors.push({
+          id: transaction.id,
+          payeeId: transaction.payeeId,
+          note: first.note,
+          categoryId: first.categoryId,
+          amount,
+        });
+      }
+
+      // Keep only the best three so far. Without exclusions the server already ranked them.
+      contributors.sort((a, b) => b.amount - a.amount);
+      contributors.splice(SPIKE_TOP_TRANSACTIONS);
+      if (!hidden.size || page.length < limit) return contributors;
+    }
+  },
   enabled: computed(() => isReady.value && !!spikeDate.value),
   staleTime: Infinity,
 });
@@ -351,41 +409,21 @@ watch(spikeError, (value) => {
   if (value) captureException({ error: value, context: { scope: `${SENTRY_SCOPE}:spike` } });
 });
 
-// The transaction endpoint excludes by main category. Cash flow also excludes individual splits.
-const excludedSpikeCategories = computed(() => {
-  if (!excludedParam.value) return new Set<string>();
-  const descendants = buildDescendantMap({ categories: formattedCategories.value });
-  return new Set(excludedParam.value.flatMap((id) => [id, ...(descendants[id] ?? [])]));
-});
-
 const spikeBreakdown = computed(() => {
   const day = hoverIndex.value;
-  const items = spikeTransactions.value;
-  if (!spikeDate.value || day === null || spikeError.value || items?.length === 0) return null;
+  const contributors = spikeContributors.value;
+  if (!spikeDate.value || day === null || spikeError.value || contributors?.length === 0) return null;
   const title = t('dashboard.widgets.spendingPace.tooltip.spikeFrom', {
     date: formatLocal(addDays(payMonth.value.prevStart, day), 'MMM d'),
   });
-  if (!items) return { title, rows: null };
-  const hidden = excludedSpikeCategories.value;
-  const contributors = items
-    .map((tx) => {
-      if (!hidden.size || !tx.splits?.length) return { tx, amount: Math.abs(tx.refAmount) };
-      const amount = getTransactionLegs({ transaction: tx })
-        .filter((leg) => !hidden.has(leg.categoryId))
-        .reduce((sum, leg) => sum + leg.refAmount, 0);
-      return { tx, amount: Math.abs(amount) };
-    })
-    .filter(({ amount }) => amount > 0)
-    .sort((a, b) => b.amount - a.amount);
-  if (!contributors.length) return null;
+  if (!contributors) return { title, rows: null };
   const amounts = contributors.map(({ amount }) => amount);
   const count = spikeContributorsCount({ amounts, dayTotal: split.value.fullMonths.at(-1)?.[day] ?? 0 });
   return {
     title,
-    rows: contributors.slice(0, count).map(({ tx, amount }) => ({
-      id: tx.id,
-      label:
-        (tx.payeeId && payeesById.value.get(tx.payeeId)?.name) || tx.note || categoriesMap.value[tx.categoryId]?.name,
+    rows: contributors.slice(0, count).map(({ id, payeeId, note, categoryId, amount }) => ({
+      id,
+      label: (payeeId && payeesById.value.get(payeeId)?.name) || note || categoriesMap.value[categoryId]?.name,
       value: formatWholeBaseCurrency(amount),
     })),
   };
@@ -460,12 +498,15 @@ const isEmpty = computed(() => !hasHistory.value && pace.value.spent === 0);
       </div>
     </template>
 
-    <template v-if="isInitialLoading">
-      <SpendingPaceSkeleton />
+    <template v-if="isSettingsError || (isReady && isError)">
+      <ErrorState
+        :message="$t('dashboard.widgets.spendingPace.loadFailed')"
+        @retry="isSettingsError ? refetchSettings() : refetch()"
+      />
     </template>
 
-    <template v-else-if="isError">
-      <ErrorState :message="$t('dashboard.widgets.spendingPace.loadFailed')" @retry="refetch()" />
+    <template v-else-if="isInitialLoading">
+      <SpendingPaceSkeleton />
     </template>
 
     <template v-else-if="isEmpty">
