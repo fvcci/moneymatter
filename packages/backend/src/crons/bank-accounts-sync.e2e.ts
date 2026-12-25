@@ -1,8 +1,11 @@
 import { asDecimal } from '@bt/shared/types';
-import { describe, expect, it } from '@jest/globals';
+import { until } from '@common/helpers';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { connection } from '@models/connection';
+import Transactions from '@models/transactions.model';
 import { runBankAccountsSync } from '@root/crons/bank-accounts-sync';
 import { redisClient } from '@root/redis-client';
+import { getUserAccountsSyncStatus } from '@services/bank-data-providers/sync/get-user-sync-status';
 import { buildLockKey } from '@services/currencies/base-currency-lock';
 import * as helpers from '@tests/helpers';
 import { getMockedLunchFlowTransactions } from '@tests/mocks/lunchflow/data';
@@ -80,11 +83,33 @@ describe('Bank accounts sync cron', () => {
     expect((await runCron({ hour: 21 })).usersDue).toBe(0);
   });
 
-  it('skips a user with no session activity in the last 7 days', async () => {
-    await connectBankAccount();
-    await connection.sequelize.query(`UPDATE ba_session SET "updatedAt" = NOW() - INTERVAL '8 days'`);
+  describe('session activity', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
 
-    expect((await runCron({ hour: 6 })).usersDue).toBe(0);
+    it.each(['8 days old', 'missing'])('syncs only on self-host when the session is %s', async (session) => {
+      await connectBankAccount();
+      const { id: userId } = await helpers.getUserInfo({ raw: true });
+      const before = await Transactions.count({ where: { userId } });
+      global.mswMockServer.use(getLunchFlowTransactionsMock({ response: getMockedLunchFlowTransactions(1) }));
+      if (session === 'missing') {
+        await connection.sequelize.query('DELETE FROM ba_session');
+      } else {
+        await connection.sequelize.query(`UPDATE ba_session SET "updatedAt" = NOW() - INTERVAL '8 days'`);
+      }
+
+      jest.replaceProperty(process, 'env', { ...process.env, IS_SELF_HOST: 'false' });
+      expect((await runBankAccountsSync({ now: atUtcHour({ hour: 6 }) })).usersDue).toBe(0);
+
+      process.env.IS_SELF_HOST = 'true';
+      expect((await runBankAccountsSync({ now: atUtcHour({ hour: 9 }) })).usersDue).toBe(0);
+      expect((await runBankAccountsSync({ now: atUtcHour({ hour: 6 }) })).usersSynced).toBe(1);
+
+      // The HTTP status helper needs a session. Wait for the worker directly instead.
+      await until(async () => (await getUserAccountsSyncStatus(userId)).summary.completed === 1);
+      expect(await Transactions.count({ where: { userId } })).toBe(before + 1);
+    });
   });
 
   it('skips a user whose plan no longer includes bank providers', async () => {

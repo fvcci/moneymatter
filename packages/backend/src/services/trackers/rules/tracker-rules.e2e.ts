@@ -1,9 +1,10 @@
 import { type RecordId, SHARE_PERMISSIONS, TRANSACTION_TRANSFER_NATURE, TRANSACTION_TYPES } from '@bt/shared/types';
 import { NONEXISTENT_ID } from '@common/lib/record-id-helpers';
 import { runTrackerRulesSyncCron } from '@crons/tracker-rules-sync';
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { ERROR_CODES } from '@js/errors';
 import { connection } from '@models/connection';
+import TrackerTransactions from '@models/tracker-transactions.model';
 import Trackers from '@models/trackers.model';
 import * as helpers from '@tests/helpers';
 import { subDays, subMinutes } from 'date-fns';
@@ -725,6 +726,37 @@ describe('Tracker rules', () => {
   });
 
   describe('rules sync cron', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it.each(['31 days old', 'missing'])('matches only on self-host when the session is %s', async (session) => {
+      const account = await helpers.createAccount({ raw: true });
+      const tracker = await helpers.createTracker({
+        name: 'Expenses',
+        rulesEnabled: true,
+        categoryIds: [global.DEFAULT_CATEGORY_ID],
+        raw: true,
+      });
+      const tx = await createExpense({ accountId: account.id });
+      if (session === 'missing') {
+        await connection.sequelize.query('DELETE FROM ba_session');
+      } else {
+        await connection.sequelize.query(`UPDATE ba_session SET "updatedAt" = NOW() - INTERVAL '31 days'`);
+      }
+
+      jest.replaceProperty(process, 'env', { ...process.env, IS_SELF_HOST: 'false' });
+      expect(await runTrackerRulesSyncCron()).toEqual({ due: 0, failed: 0 });
+
+      process.env.IS_SELF_HOST = 'true';
+      expect(await runTrackerRulesSyncCron()).toEqual({ due: 1, failed: 0 });
+      expect(
+        await TrackerTransactions.findOne({ where: { trackerId: tracker.id, transactionId: tx.id } }),
+      ).toMatchObject({
+        metadata: { source: 'rule' },
+      });
+    });
+
     it('syncs trackers of recently active owners and skips archived, rules-off, long-ended and stale-owner ones', async () => {
       const account = await helpers.createAccount({ raw: true });
       const food = await addCategory({ name: 'Food' });

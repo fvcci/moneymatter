@@ -1,4 +1,5 @@
 import { DEFAULT_BANK_SYNC_HOURS_UTC, FEATURES } from '@bt/shared/types';
+import { isSelfHost } from '@config/is-self-host';
 import { logger } from '@js/utils';
 import { connection } from '@models/connection';
 import { syncAllUserAccounts } from '@services/bank-data-providers/sync/sync-manager';
@@ -19,7 +20,7 @@ const loadDueUsers = async ({ now }: { now: Date }): Promise<EntitlementUser[]> 
     `SELECT DISTINCT ${ENTITLEMENT_USER_ATTRIBUTES.map((a) => `u."${a}"`).join(', ')}
        FROM "Users" u
        JOIN "BankDataProviderConnections" c ON c."userId" = u."id" AND c."isActive" = true
-       JOIN ba_session s ON s."userId" = u."authUserId" AND s."updatedAt" >= :activeSince
+       ${isSelfHost() ? '' : 'JOIN ba_session s ON s."userId" = u."authUserId" AND s."updatedAt" >= :activeSince'}
        LEFT JOIN "UserSettings" us ON us."userId" = u."id"
       WHERE COALESCE(us."settings"->'bankSyncHoursUtc', :defaultHours::jsonb) @> to_jsonb(:hour::int)
       ORDER BY u."id"`,
