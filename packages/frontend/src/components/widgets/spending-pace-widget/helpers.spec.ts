@@ -1,7 +1,7 @@
 import { getCashFlow } from '@/api/stats';
 import { loadTransactions } from '@/api/transactions';
 import { ChartTooltipRow } from '@/components/common/charts/chart-tooltip';
-import type { RecordId } from '@bt/shared/types';
+import { type RecordId, TRANSACTION_TRANSFER_NATURE } from '@bt/shared/types';
 import { createTestingPinia } from '@pinia/testing';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { buildSystemExpenseTransaction } from '@tests/mocks';
@@ -477,7 +477,7 @@ describe('Spending Pace category exclusions', () => {
     childUnderGroup.value = true;
   });
 
-  it('saves the group and its children, then lets the user clear them on an empty chart', async () => {
+  it('saves just the group, shows its children on reopen and allows clearing an empty chart', async () => {
     vi.mocked(getCashFlow).mockResolvedValue({ periods: [], totals });
     const { wrapper, save } = mountWidget();
     await flushPromises();
@@ -486,15 +486,32 @@ describe('Spending Pace category exclusions', () => {
     await wrapper.get('[data-testid="ec-row-group"]').trigger('click');
     await wrapper.get('[data-testid="ec-save-btn"]').trigger('click');
     await flushPromises();
-    expect(save).toHaveBeenCalledWith({ id: 'pace', config: { excludedCategoryIds: ['group', 'child'] } });
+    expect(save).toHaveBeenCalledWith({ id: 'pace', config: { excludedCategoryIds: ['group'] } });
     expect(wrapper.get('[data-testid="sp-excluded-badge"]').text()).toBe('2');
     await wrapper.get('[data-testid="sp-exclude-categories-btn"]').trigger('click');
+    expect(wrapper.get('[data-testid="ec-chips"]').text()).toContain('Child');
     await wrapper.get('[data-testid="ec-clear-all"]').trigger('click');
     await wrapper.get('[data-testid="ec-save-btn"]').trigger('click');
     expect(save).toHaveBeenLastCalledWith({ id: 'pace', config: { excludedCategoryIds: [] } });
     await wrapper.get('[data-testid="sp-include-planned-switch"]').trigger('click');
     expect(save).toHaveBeenLastCalledWith({ id: 'pace', config: { includePlanned: false } });
     expect(wrapper.text()).toContain('dashboard.widgets.spendingPace.settings.spikes.title');
+    wrapper.unmount();
+  });
+
+  it('keeps an individually excluded child after it moves to a different group', async () => {
+    vi.mocked(getCashFlow).mockResolvedValue({ periods: [], totals });
+    const { wrapper, save } = mountWidget();
+    await flushPromises();
+    await wrapper.get('[data-testid="sp-exclude-categories-btn"]').trigger('click');
+    await wrapper.get('[data-testid="ec-row-child"]').trigger('click');
+    await wrapper.get('[data-testid="ec-save-btn"]').trigger('click');
+    await flushPromises();
+    expect(save).toHaveBeenCalledWith({ id: 'pace', config: { excludedCategoryIds: ['child'] } });
+    childUnderGroup.value = false;
+    await wrapper.get('[data-testid="sp-exclude-categories-btn"]').trigger('click');
+    expect(wrapper.get('[data-testid="ec-chips"]').text()).toBe('Child');
+    expect(getCashFlow).toHaveBeenLastCalledWith(expect.objectContaining({ excludedCategoryIds: ['child'] }));
     wrapper.unmount();
   });
 
@@ -537,6 +554,7 @@ describe('Spending Pace category exclusions', () => {
     await hoverSpike(wrapper);
 
     for (const excludedCategoryIds of [['group'], ['child'], undefined]) {
+      if (!excludedCategoryIds) mockSpikeDay(90);
       widget.value.config.excludedCategoryIds = excludedCategoryIds ?? [];
       await flushPromises();
       const range = {
@@ -556,7 +574,8 @@ describe('Spending Pace category exclusions', () => {
       );
       const [request] = vi.mocked(loadTransactions).mock.calls[0]!;
       expect(request).not.toHaveProperty('excludedCategoryIds');
-      if (!excludedCategoryIds) expect(request.limit).toBe(3);
+      expect(request.statsOnly).toBe(true);
+      expect(request).not.toHaveProperty('excludeTransfer');
       const purchase = wrapper
         .findAllComponents(ChartTooltipRow)
         .find((row) => row.props('label') === 'Mixed purchase');
@@ -592,7 +611,7 @@ describe('Spending Pace category exclusions', () => {
     wrapper.unmount();
   });
 
-  it('refreshes both series and unsplit spike rows when a child moves or its new parent becomes savings', async () => {
+  it('restores a child moved out of a group saved in the menu until its new parent becomes savings', async () => {
     mockSpikeDay(100);
     vi.mocked(loadTransactions).mockResolvedValue([
       buildSystemExpenseTransaction({
@@ -603,24 +622,76 @@ describe('Spending Pace category exclusions', () => {
       }),
       buildSystemExpenseTransaction({ amount: 10, refAmount: 10, note: 'Visible expense' }),
     ]);
-    const { wrapper } = mountWidget(['group']);
+    const { wrapper, save } = mountWidget();
+    await flushPromises();
+    mockSpikeDay(10);
+    await wrapper.get('[data-testid="sp-exclude-categories-btn"]').trigger('click');
+    await wrapper.get('[data-testid="ec-row-group"]').trigger('click');
+    await wrapper.get('[data-testid="ec-save-btn"]').trigger('click');
+    expect(save).toHaveBeenCalledWith({ id: 'pace', config: { excludedCategoryIds: ['group'] } });
     await hoverSpike(wrapper);
     expect(wrapper.text()).not.toContain('Moved expense');
     expect(wrapper.text()).toContain('Visible expense');
 
+    mockSpikeDay(100);
     childUnderGroup.value = false;
     await flushPromises();
-    expect(getCashFlow).toHaveBeenCalledTimes(4);
+    expect(getCashFlow).toHaveBeenCalledTimes(6);
+    expect(getCashFlow).toHaveBeenLastCalledWith(expect.objectContaining({ excludedCategoryIds: ['group'] }));
     expect(loadTransactions).toHaveBeenCalledTimes(2);
     expect(wrapper.text()).toContain('Moved expense');
 
+    mockSpikeDay(10);
     settings.value = { savingsCategoryIds: ['other'] };
     await flushPromises();
-    expect(getCashFlow).toHaveBeenCalledTimes(6);
+    expect(getCashFlow).toHaveBeenCalledTimes(8);
     expect(loadTransactions).toHaveBeenCalledTimes(3);
     expect(wrapper.text()).not.toContain('Moved expense');
     expect(wrapper.text()).toContain('Visible expense');
     expect(wrapper.get('[data-testid="sp-excluded-badge"]').text()).toBe('1');
+    wrapper.unmount();
+  });
+
+  it('requests statistics rows to skip hidden accounts and balance adjustments while keeping loan payments', async () => {
+    mockSpikeDay(60);
+    const loan = buildSystemExpenseTransaction({
+      amount: 60,
+      refAmount: 60,
+      transferNature: TRANSACTION_TRANSFER_NATURE.transfer_to_loan,
+      note: 'Loan payment',
+    });
+    const hidden = buildSystemExpenseTransaction({ amount: 90, refAmount: 90, note: 'Hidden account' });
+    const adjustment = buildSystemExpenseTransaction({ amount: 80, refAmount: 80, note: 'Balance adjustment' });
+    vi.mocked(loadTransactions).mockImplementation(async ({ statsOnly, excludeTransfer }) => [
+      ...(statsOnly ? [] : [hidden, adjustment]),
+      ...(excludeTransfer ? [] : [loan]),
+    ]);
+    const { wrapper } = mountWidget();
+    await hoverSpike(wrapper);
+    expect(loadTransactions).toHaveBeenCalledWith(expect.objectContaining({ statsOnly: true, isPlanned: false }));
+    expect(wrapper.text()).toContain('Loan payment');
+    expect(wrapper.text()).not.toContain('Hidden account');
+    expect(wrapper.text()).not.toContain('Balance adjustment');
+    wrapper.unmount();
+  });
+
+  it.each([
+    {
+      reason: 'loan principal',
+      flags: { countPrincipalAsSpending: false, transferNature: TRANSACTION_TRANSFER_NATURE.transfer_to_loan },
+    },
+    { reason: 'a refund', flags: { refundLinked: true } },
+  ])('keeps the chart but hides a gross breakdown that disagrees with cash flow after $reason', async ({ flags }) => {
+    mockSpikeDay(30);
+    vi.mocked(loadTransactions).mockResolvedValue([
+      buildSystemExpenseTransaction({ amount: 100, refAmount: 100, note: 'Gross charge', ...flags }),
+    ]);
+    const { wrapper } = mountWidget();
+    await hoverSpike(wrapper);
+    expect(loadTransactions).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).not.toContain('Gross charge');
+    expect(wrapper.text()).not.toContain('dashboard.widgets.spendingPace.tooltip.spikeFrom');
+    expect(wrapper.findAllComponents(ChartTooltipRow).some((row) => row.props('value')?.includes('30'))).toBe(true);
     wrapper.unmount();
   });
 
