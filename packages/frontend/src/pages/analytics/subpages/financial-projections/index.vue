@@ -242,6 +242,7 @@ import { Button } from '@/components/lib/ui/button';
 import { Callout } from '@/components/lib/ui/callout';
 import { DesktopOnlyTooltip } from '@/components/lib/ui/tooltip';
 import { NotificationType, useNotificationCenter } from '@/components/notification-center';
+import { NetworkError } from '@/js/errors';
 import { cn } from '@/lib/utils';
 import { ANALYTICS_HEADER_ACTIONS_ID } from '@/pages/analytics/utils';
 import { ROUTES_NAMES } from '@/routes/constants';
@@ -286,7 +287,7 @@ const {
   plans,
   isLoading: isPlansLoading,
   isError: isPlansError,
-  isRefetchError: isPlansRefetchError,
+  failureReason: plansFailureReason,
   isSaving,
   refetch: refetchPlans,
   save: persistPlan,
@@ -581,7 +582,10 @@ const saveAsNew = () => {
   const copyToRetry = unconfirmedCopy && isEqual(unconfirmedCopy.source, draft.value) ? unconfirmedCopy : null;
   submit({
     id: copyToRetry?.id ?? randomId(),
-    name: copyToRetry?.name ?? uniqueName({ name: draft.value.name.trim() }),
+    name:
+      copyToRetry && findStored({ id: copyToRetry.id })
+        ? copyToRetry.name
+        : uniqueName({ name: draft.value.name.trim() }),
     expected: null,
   });
 };
@@ -591,7 +595,12 @@ const isDeleteOpen = ref(false);
 watch([isDiscardOpen, isDeleteOpen], ([discard, remove]) => {
   if (!discard && !remove) return;
   removeNotification(PLAN_NOTIFICATION_ID);
-  if (isPlansRefetchError.value) removeNotification('api-fetching-error');
+  if (plansFailureReason.value instanceof NetworkError) removeNotification('api-fetching-error');
+});
+
+// A successful automatic retry clears the query error before the network warning expires.
+watch(plansFailureReason, (current, previous) => {
+  if (!current && previous instanceof NetworkError) removeNotification('api-fetching-error');
 });
 
 const deletePlan = async () => {

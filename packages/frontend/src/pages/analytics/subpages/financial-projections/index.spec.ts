@@ -158,14 +158,14 @@ const WORKING_YEAR = { title: 'Age 40, 2030', netWorth: 1_020_000, cashFlow: 20_
 const RETIREMENT_YEAR = { title: 'Age 41, 2031', netWorth: 1_000_000, cashFlow: -20_000 };
 const LAST_YEAR = { title: 'Age 42, 2032', netWorth: 980_000, cashFlow: -20_000 };
 
-const mountPage = async () => {
+const mountPage = async ({ retries = 0 } = {}) => {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/', name: ROUTES_NAMES.analyticsFinancialProjections, component: FinancialProjections }],
   });
   await router.push('/');
 
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: retries, retryDelay: 0 } } });
   queryClient.setQueryData(VUE_QUERY_CACHE_KEYS.allAccounts, []);
 
   // RouterView gives the page its leave guard; the header element is its teleport target.
@@ -196,6 +196,16 @@ const mountPage = async () => {
   await vi.waitFor(() => expect(field({ wrapper, label: NAME }).element.value).toBe(PLAN.name));
 
   return { wrapper, router };
+};
+
+const saveCopy = async ({ wrapper }: { wrapper: VueWrapper }) => {
+  await wrapper.get('button[aria-label="analytics.projections.actions.more"]').trigger('click');
+  await flushPromises();
+  // The menu is portaled to the body, outside the wrapper.
+  const copyItem = new DOMWrapper(document.body)
+    .findAll('[role="menuitem"]')
+    .find((item) => item.text() === 'analytics.projections.actions.saveAsNew')!;
+  await copyItem.trigger('click');
 };
 
 describe('financial projections page', () => {
@@ -359,23 +369,13 @@ describe('financial projections page', () => {
       const { wrapper, router } = await mountPage();
       await field({ wrapper, label: INCOME }).setValue('70000');
 
-      const saveCopy = async () => {
-        await wrapper.get('button[aria-label="analytics.projections.actions.more"]').trigger('click');
-        await flushPromises();
-        // The menu is portaled to the body, outside the wrapper.
-        const copyItem = new DOMWrapper(document.body)
-          .findAll('[role="menuitem"]')
-          .find((item) => item.text() === 'analytics.projections.actions.saveAsNew')!;
-        await copyItem.trigger('click');
-      };
-
       if (scenario !== 'normal') {
         vi.mocked(patchUserSettings).mockImplementationOnce(async (patch) => {
           applyPatch({ patch });
           vi.mocked(getUserSettings).mockRejectedValueOnce(new NetworkError('offline'));
           throw new NetworkError('Response lost');
         });
-        await saveCopy();
+        await saveCopy({ wrapper });
         await vi.waitFor(() =>
           expect(addNotification).toHaveBeenCalledWith(expect.objectContaining({ type: NotificationType.error })),
         );
@@ -386,7 +386,7 @@ describe('financial projections page', () => {
         vi.mocked(patchUserSettings).mockRejectedValueOnce(
           new ApiErrorResponseError('Plans changed', { code: API_ERROR_CODES.conflict }),
         );
-        await saveCopy();
+        await saveCopy({ wrapper });
         await vi.waitFor(() =>
           expect(addNotification).toHaveBeenCalledWith(
             expect.objectContaining({ text: 'analytics.projections.errors.conflict' }),
@@ -394,7 +394,7 @@ describe('financial projections page', () => {
         );
         await flushPromises();
       }
-      await saveCopy();
+      await saveCopy({ wrapper });
       await vi.waitFor(() =>
         expect(addNotification).toHaveBeenCalledWith(expect.objectContaining({ type: NotificationType.success })),
       );
@@ -409,6 +409,30 @@ describe('financial projections page', () => {
       expect(router.currentRoute.value.query.plan).toBe(copy!.id);
     },
   );
+
+  it('chooses the next free copy name after another device takes the first one', async () => {
+    const { wrapper } = await mountPage();
+    vi.mocked(getUserSettings).mockImplementationOnce(async () => {
+      const fetched = structuredClone(stored);
+      stored = { ...stored, projectionPlans: [PLAN, { ...PLAN, id: 'other', name: 'Early retirement (2)' }] };
+      return fetched;
+    });
+    await saveCopy({ wrapper });
+    await vi.waitFor(() =>
+      expect(addNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ text: 'analytics.projections.errors.conflict' }),
+      ),
+    );
+    await flushPromises();
+    await saveCopy({ wrapper });
+    await vi.waitFor(() =>
+      expect(stored.projectionPlans?.map(({ name }) => name)).toEqual([
+        'Early retirement',
+        'Early retirement (2)',
+        'Early retirement (3)',
+      ]),
+    );
+  });
 
   it('refuses to overwrite a plan changed in another tab and keeps the unsaved edits', async () => {
     const { wrapper } = await mountPage();
@@ -435,6 +459,15 @@ describe('financial projections page', () => {
     await button({ wrapper, text: 'analytics.projections.actions.revert' }).trigger('click');
     expect(removeNotification).toHaveBeenCalledWith('projection-plan');
     expect(removeNotification).not.toHaveBeenCalledWith('api-fetching-error');
+  });
+
+  it('clears the network warning after the settings read succeeds on retry', async () => {
+    const { wrapper } = await mountPage({ retries: 1 });
+    await field({ wrapper, label: NAME }).setValue('My edit');
+    vi.mocked(getUserSettings).mockRejectedValueOnce(new NetworkError('offline'));
+    await button({ wrapper, text: SAVE }).trigger('click');
+    await vi.waitFor(() => expect(stored.projectionPlans?.[0]?.name).toBe('My edit'));
+    expect(removeNotification).toHaveBeenCalledWith('api-fetching-error');
   });
 
   it('clears a settings network warning when the discard prompt opens', async () => {

@@ -29,7 +29,7 @@ interface PlansChange {
  * as saved only if the stored plan equals the submitted one.
  */
 export const useProjectionPlans = () => {
-  const { data, isLoading, isLoadingError, isRefetchError, refetch, patchAsync } = useUserSettings();
+  const { data, isLoading, isLoadingError, failureReason, refetch, patchAsync } = useUserSettings();
 
   const plans = computed<ProjectionPlan[]>(() => data.value?.projectionPlans ?? []);
 
@@ -154,7 +154,7 @@ export const useProjectionPlans = () => {
     isLoading,
     // Only a failed first load. A failed refetch keeps the loaded plans, and `save` reports it as `error`.
     isError: isLoadingError,
-    isRefetchError,
+    failureReason,
     isSaving,
     refetch,
     save,
