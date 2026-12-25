@@ -99,6 +99,7 @@ import { getCategoriesTool } from './tools/get-categories';
 import { getCategoryTransactionCountTool } from './tools/get-category-transaction-count';
 import { getCumulativeStatsTool } from './tools/get-cumulative-stats';
 import { getCurrencyRateHistoryTool } from './tools/get-currency-rate-history';
+import { getDashboardChartTool } from './tools/get-dashboard-chart';
 import { getEarliestTransactionDateTool } from './tools/get-earliest-transaction-date';
 import { getExchangeRateTool } from './tools/get-exchange-rate';
 import { getExpensesForPeriodTool } from './tools/get-expenses-for-period';
@@ -122,6 +123,7 @@ import { getPortfolioSummaryTool } from './tools/get-portfolio-summary';
 import { getPortfolioValueHistoryTool } from './tools/get-portfolio-value-history';
 import { getPortfoliosTool } from './tools/get-portfolios';
 import { getPortfoliosOverviewTool } from './tools/get-portfolios-overview';
+import { getPreferencesTool } from './tools/get-preferences';
 import { getReconciliationHistoryTool } from './tools/get-reconciliation-history';
 import { getRecurringPaymentByIdTool } from './tools/get-recurring-payment-by-id';
 import { getRecurringPaymentPeriodsTool } from './tools/get-recurring-payment-periods';
@@ -233,6 +235,7 @@ import { updateInvestmentTransactionTool } from './tools/update-investment-trans
 import { updateLoanTool } from './tools/update-loan';
 import { updatePayeeTool } from './tools/update-payee';
 import { updatePortfolioTool } from './tools/update-portfolio';
+import { updatePreferencesTool } from './tools/update-preferences';
 import { updateRecurringPaymentTool } from './tools/update-recurring-payment';
 import { updateTagTool } from './tools/update-tag';
 import { updateTagReminderTool } from './tools/update-tag-reminder';
@@ -353,6 +356,7 @@ export const ALL_TOOLS: readonly ToolDef[] = [
   getCategoryTransactionCountTool,
   getCumulativeStatsTool,
   getCurrencyRateHistoryTool,
+  getDashboardChartTool,
   getEarliestTransactionDateTool,
   getExchangeRateTool,
   getExpensesForPeriodTool,
@@ -372,6 +376,7 @@ export const ALL_TOOLS: readonly ToolDef[] = [
   getPortfolioBalancesTool,
   getPortfolioHoldingsTool,
   getPortfolioSummaryTool,
+  getPreferencesTool,
   getPortfolioValueHistoryTool,
   getPortfolioTool,
   getPortfoliosOverviewTool,
@@ -487,6 +492,7 @@ export const ALL_TOOLS: readonly ToolDef[] = [
   updateLoanTool,
   updatePayeeTool,
   updatePortfolioTool,
+  updatePreferencesTool,
   updateRecurringPaymentTool,
   updateTagReminderTool,
   updateTagTool,

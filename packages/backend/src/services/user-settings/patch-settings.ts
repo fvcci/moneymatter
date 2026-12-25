@@ -1,4 +1,7 @@
+import { compactUpward, placeWidgets } from '@bt/shared/dashboard/place-widgets';
 import {
+  DEFAULT_DASHBOARD_LAYOUT,
+  assignDashboardWidgetIds,
   FIRE_HISTORY_BASELINE_MONTH,
   FIRE_HISTORY_MAX_ENTRIES,
   FIRE_VIEW_KEYS,
@@ -54,10 +57,12 @@ export const patchUserSettings = withTransaction(
   async ({
     userId,
     patch,
+    widget,
     expectedProjectionPlans,
   }: {
     userId: number;
     patch: SettingsPatchSchema;
+    widget?: { widgetId: string; instanceId: string; config: Record<string, unknown> };
     expectedProjectionPlans?: SettingsPatchSchema['projectionPlans'];
   }): Promise<RedactedSettingsSchema> => {
     const safePatch = stripServiceOwnedSlices({ settings: patch });
@@ -77,6 +82,31 @@ export const patchUserSettings = withTransaction(
     }
 
     const merged = mergeIntoStoredSettings({ stored: existing.settings, incoming: safePatch });
+
+    // The web client sends compacted positions. A preferences-only patch has no layout attached.
+    if (
+      safePatch.dashboard?.freePlacement === false &&
+      !safePatch.dashboard.widgets &&
+      existing.settings.dashboard?.freePlacement &&
+      merged.dashboard?.widgets?.length
+    ) {
+      const widgets = assignDashboardWidgetIds({ widgets: merged.dashboard.widgets });
+      merged.dashboard.widgets = compactUpward({ widgets: placeWidgets({ widgets }) });
+    }
+
+    // Widget arrays replace the entire layout. Merge into the instance under the row lock so
+    // an assistant editing one chart cannot overwrite another change made since its last read.
+    if (widget) {
+      const widgets: NonNullable<SettingsSchema['dashboard']>['widgets'] = merged.dashboard?.widgets?.length
+        ? merged.dashboard.widgets
+        : DEFAULT_DASHBOARD_LAYOUT;
+      const target = widgets.find((w) => w.id === widget.instanceId && w.widgetId === widget.widgetId);
+      if (!target) throw new ValidationError({ message: 'Widget instance is not on this dashboard.' });
+      merged.dashboard = {
+        ...merged.dashboard,
+        widgets: widgets.map((w) => (w === target ? { ...w, config: { ...w.config, ...widget.config } } : w)),
+      };
+    }
 
     const fireHistory = safePatch.fire ? recordFireHistory({ stored: existing.settings, merged }) : merged.fireHistory;
 

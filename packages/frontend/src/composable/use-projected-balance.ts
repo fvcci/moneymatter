@@ -3,13 +3,7 @@ import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
 import { useAccountDisplayBalance } from '@/composable/use-account-display-balance';
 import { useDateLocale } from '@/composable/use-date-locale';
 import { useUserStore } from '@/stores/user';
-import {
-  ACCOUNT_STATUSES,
-  type AccountModel,
-  type RecordId,
-  isCashCategory,
-  type PlannedSummaryEntry,
-} from '@bt/shared/types';
+import { type AccountModel, type RecordId, type PlannedSummaryEntry } from '@bt/shared/types';
 import { useQuery } from '@tanstack/vue-query';
 import { storeToRefs } from 'pinia';
 import { type Ref, computed } from 'vue';
@@ -52,15 +46,7 @@ export const aggregatePlannedSummary = ({
   return { refPlannedDelta, count, latestTime };
 };
 
-/**
- * Keeps active cash accounts only (no vehicles, no loans). A projection
- * must cover the same accounts as the total it sits beside, or the two figures describe
- * different sets.
- */
-export const selectProjectedTotalAccounts = ({ accounts }: { accounts: AccountModel[] }): AccountModel[] =>
-  accounts.filter(
-    (account) => account.status !== ACCOUNT_STATUSES.archived && isCashCategory({ category: account.accountCategory }),
-  );
+export { selectProjectedTotalAccounts } from '@bt/shared/dashboard/balance-trend-projection';
 
 /** Renders the "through {date}" bound every projected-balance label carries. */
 export const usePlannedDateLabel = () => {

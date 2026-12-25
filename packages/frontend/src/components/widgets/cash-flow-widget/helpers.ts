@@ -1,99 +1,14 @@
-import { getPrevPeriod } from '@/composable/use-period-navigation';
-import { type CashFlowPeriodData, MAX_CURRENCY_DECIMALS } from '@bt/shared/types';
+import { type DatePeriod, computeSavingsRate, roundAmount } from '@bt/shared/dashboard/cash-flow';
 import {
   addDays,
   differenceInCalendarDays,
   differenceInCalendarMonths,
-  parseISO,
   startOfDay,
   subDays,
   subMonths,
 } from 'date-fns';
 
-export interface DatePeriod {
-  from: Date;
-  to: Date;
-}
-
-interface TrendPeriod extends DatePeriod {
-  isCurrent: boolean;
-}
-
-export interface CashFlowTotals {
-  income: number;
-  expenses: number;
-  netFlow: number;
-  // percentage (0-100)
-  savingsRate: number;
-}
-
-// The trend bars show this many past periods before the current one.
-const PREV_PERIOD_COUNT = 5;
-
-/**
- * The five periods preceding the selected one, plus the selected one itself
- * (flagged `isCurrent`), oldest first — the buckets behind the trend bars.
- */
-export function computeTrendPeriods({
-  from,
-  to,
-  payday = 1,
-}: DatePeriod & { payday?: number }): [TrendPeriod, ...TrendPeriod[]] {
-  const periods: [TrendPeriod, ...TrendPeriod[]] = [{ from, to, isCurrent: true }];
-
-  for (let i = 0; i < PREV_PERIOD_COUNT; i++) {
-    periods.unshift({ ...getPrevPeriod({ period: periods[0], payday }), isCurrent: false });
-  }
-
-  return periods;
-}
-
-/**
- * Aggregates the monthly buckets whose start falls inside [from, to] into a
- * single totals object.
- *
- * The cash-flow widget fetches one wide monthly span and slices the current and
- * previous months out of it instead of firing a request per month. This mirrors
- * the endpoint's own totals math (totals = sum of periods, savingsRate =
- * round(netFlow / income * 100)), so a slice of the wide response is identical
- * to a dedicated narrow-range call.
- *
- * Only valid for month-aligned ranges: a partial month can't be reconstructed
- * from a whole-month bucket, so callers fall back to a dedicated call there.
- */
-export function sliceCashFlowTotals({
-  periods,
-  from,
-  to,
-}: {
-  periods: CashFlowPeriodData[];
-  from: Date;
-  to: Date;
-}): CashFlowTotals {
-  const fromTime = from.getTime();
-  const toTime = to.getTime();
-
-  let income = 0;
-  let expenses = 0;
-
-  for (const period of periods) {
-    const startTime = parseISO(period.periodStart).getTime();
-    if (startTime >= fromTime && startTime <= toTime) {
-      income += period.income;
-      expenses += period.expenses;
-    }
-  }
-
-  const netFlow = income - expenses;
-  const savingsRate = computeSavingsRate({ income, netFlow }) ?? 0;
-
-  return { income, expenses, netFlow, savingsRate };
-}
-
-/** Share of income kept, as a whole percentage. Null when there is no income to divide by. */
-export function computeSavingsRate({ income, netFlow }: { income: number; netFlow: number }): number | null {
-  return income > 0 ? Math.round((netFlow / income) * 100) : null;
-}
+export * from '@bt/shared/dashboard/cash-flow';
 
 // Rates beyond this are drawn at the limit, so one extreme bucket can't flatten the rest of the line.
 const SAVINGS_RATE_LIMIT = 100;
@@ -175,44 +90,6 @@ export function buildSavingsRateLine({
   }
 
   return { points, segments, zeroYPercent: low < 0 ? toY(0) : null };
-}
-
-/** Money expected in the period that has not posted. */
-export interface UpcomingCashFlow {
-  income: number;
-  expenses: number;
-}
-
-// Drops the binary noise of float sums; `+ 0` turns -0 into 0.
-const roundAmount = ({ amount }: { amount: number }): number => Number(amount.toFixed(MAX_CURRENCY_DECIMALS)) + 0;
-
-/**
- * What the scheduled sources add on top of the posted totals. `withScheduled` comes from the same
- * endpoint and filters as `posted`, so a payment that has posted is in both and cancels out.
- */
-export function computeUpcoming({
-  posted,
-  withScheduled,
-}: {
-  posted: Pick<CashFlowTotals, 'income' | 'expenses'>;
-  withScheduled: Pick<CashFlowTotals, 'income' | 'expenses'>;
-}): UpcomingCashFlow {
-  return {
-    income: roundAmount({ amount: withScheduled.income - posted.income }),
-    expenses: roundAmount({ amount: withScheduled.expenses - posted.expenses }),
-  };
-}
-
-export function computeProjectedNet({
-  postedNet,
-  upcoming,
-  whatIfPay,
-}: {
-  postedNet: number;
-  upcoming: UpcomingCashFlow;
-  whatIfPay: number;
-}): number {
-  return roundAmount({ amount: postedNet + upcoming.income - upcoming.expenses + whatIfPay });
 }
 
 /**

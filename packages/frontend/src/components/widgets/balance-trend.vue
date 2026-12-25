@@ -226,12 +226,7 @@ import { getChartColors } from '@/composable/charts/chart-colors';
 import { formatAxisCurrency } from '@/composable/charts/format-axis-currency';
 import { useChartResizeObserver } from '@/composable/charts/use-chart-resize-observer';
 import { useChartTooltipPosition } from '@/composable/charts/use-chart-tooltip-position';
-import {
-  SPIKE_DEFAULTS,
-  type SpikeDetectionOptions,
-  type SpikePoint,
-  useSpikeDetection,
-} from '@/composable/charts/use-spike-detection';
+import { spikeOptionsFromConfig, type SpikePoint, useSpikeDetection } from '@/composable/charts/use-spike-detection';
 import { useAnimatedNumber } from '@/composable/use-animated-number';
 import { themeSignature } from '@/common/utils/color-theme';
 import { localDayStart } from '@/common/utils/date';
@@ -257,6 +252,7 @@ import { selectProjectedTotalAccounts, usePlannedDateLabel } from '@/composable/
 
 import { formatBalanceDelta, formatBalanceDeltaPercent, shouldDisplayBalanceDelta } from './balance-trend-delta';
 import {
+  PENDING_PLANS_LIMIT,
   type BalanceProjection,
   type ProjectionStep,
   buildBalanceProjection,
@@ -327,15 +323,7 @@ const { accounts } = storeToRefs(useAccountsStore());
 // --- Spike settings (read from persisted dashboard widget config) ---
 const widgetConfigRef = inject<Ref<DashboardWidgetConfig> | null>('dashboard-widget-config', null);
 
-const spikeSettings = computed<SpikeDetectionOptions>(() => {
-  const cfg = widgetConfigRef?.value?.config;
-  return {
-    enabled: (cfg?.spikesEnabled as boolean) ?? SPIKE_DEFAULTS.enabled,
-    percentThreshold: (cfg?.spikePercentThreshold as number) ?? SPIKE_DEFAULTS.percentThreshold,
-    absoluteThreshold: (cfg?.spikeAbsoluteThreshold as number) ?? SPIKE_DEFAULTS.absoluteThreshold,
-    maxSpikes: (cfg?.spikeMaxCount as number) ?? SPIKE_DEFAULTS.maxSpikes,
-  };
-});
+const spikeSettings = computed(() => spikeOptionsFromConfig(widgetConfigRef?.value?.config));
 
 // When true, the chart x-axis is trimmed to the most recent data point.
 // When false, it spans the full selected period (future dates appear empty).
@@ -712,11 +700,6 @@ const isProjectionEligible = computed(
 const isPeriodEndCurrentOrFuture = computed(
   () => startOfDay(props.selectedPeriod.to).getTime() >= startOfDay(new Date()).getTime(),
 );
-
-// The widget previews where the period lands, not every plan, so it reads a bounded slice.
-// The endpoint orders by time DESC by default; ascending order is what makes the truncated
-// slice the nearest plans instead of the furthest-out ones.
-const PENDING_PLANS_LIMIT = 30;
 
 const { data: pendingPlans, error: pendingPlansError } = useQuery({
   queryKey: [...VUE_QUERY_CACHE_KEYS.widgetBalanceTrendPlanned, periodQueryKey, includePlanned],
