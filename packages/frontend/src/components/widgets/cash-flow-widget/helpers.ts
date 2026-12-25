@@ -1,8 +1,16 @@
 import { getPrevPeriod } from '@/composable/use-period-navigation';
-import type { CashFlowPeriodData } from '@bt/shared/types';
-import { parseISO } from 'date-fns';
+import { type CashFlowPeriodData, MAX_CURRENCY_DECIMALS } from '@bt/shared/types';
+import {
+  addDays,
+  differenceInCalendarDays,
+  differenceInCalendarMonths,
+  parseISO,
+  startOfDay,
+  subDays,
+  subMonths,
+} from 'date-fns';
 
-interface DatePeriod {
+export interface DatePeriod {
   from: Date;
   to: Date;
 }
@@ -167,4 +175,86 @@ export function buildSavingsRateLine({
   }
 
   return { points, segments, zeroYPercent: low < 0 ? toY(0) : null };
+}
+
+/** Money expected in the period that has not posted. */
+export interface UpcomingCashFlow {
+  income: number;
+  expenses: number;
+}
+
+// Drops the binary noise of float sums; `+ 0` turns -0 into 0.
+const roundAmount = ({ amount }: { amount: number }): number => Number(amount.toFixed(MAX_CURRENCY_DECIMALS)) + 0;
+
+/**
+ * What the scheduled sources add on top of the posted totals. `withScheduled` comes from the same
+ * endpoint and filters as `posted`, so a payment that has posted is in both and cancels out.
+ */
+export function computeUpcoming({
+  posted,
+  withScheduled,
+}: {
+  posted: Pick<CashFlowTotals, 'income' | 'expenses'>;
+  withScheduled: Pick<CashFlowTotals, 'income' | 'expenses'>;
+}): UpcomingCashFlow {
+  return {
+    income: roundAmount({ amount: withScheduled.income - posted.income }),
+    expenses: roundAmount({ amount: withScheduled.expenses - posted.expenses }),
+  };
+}
+
+export function computeProjectedNet({
+  postedNet,
+  upcoming,
+  whatIfPay,
+}: {
+  postedNet: number;
+  upcoming: UpcomingCashFlow;
+  whatIfPay: number;
+}): number {
+  return roundAmount({ amount: postedNet + upcoming.income - upcoming.expenses + whatIfPay });
+}
+
+/**
+ * The part of an entered what-if amount still to come. Income posted since the entry is taken off,
+ * so a deposit (or one part of a split one) is not counted both as posted and as expected.
+ */
+export function computeRemainingWhatIfPay({
+  amount,
+  postedIncomeAtEntry,
+  postedIncome,
+  scheduledIncome = 0,
+}: {
+  amount: number;
+  postedIncomeAtEntry: number;
+  postedIncome: number;
+  scheduledIncome?: number;
+}): number {
+  const postedSince = Math.max(0, postedIncome - postedIncomeAtEntry);
+  return roundAmount({ amount: Math.max(0, amount - postedSince - Math.max(0, scheduledIncome)) });
+}
+
+/**
+ * The days of the previous period that match what is left of the current one after today.
+ * Null when today is outside the period or no matching days are left.
+ */
+export function getRemainingEstimateRange({
+  period,
+  prevPeriod,
+  isMonthAligned,
+  now,
+}: {
+  period: DatePeriod;
+  prevPeriod: DatePeriod;
+  isMonthAligned: boolean;
+  now: Date;
+}): DatePeriod | null {
+  if (now < startOfDay(period.from) || now >= startOfDay(period.to)) return null;
+
+  const matchingToday = isMonthAligned
+    ? subMonths(now, differenceInCalendarMonths(period.from, prevPeriod.from))
+    : subDays(now, differenceInCalendarDays(period.from, prevPeriod.from));
+  const from = startOfDay(addDays(matchingToday, 1));
+
+  return from > prevPeriod.to ? null : { from, to: prevPeriod.to };
 }

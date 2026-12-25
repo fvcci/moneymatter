@@ -1,8 +1,16 @@
 import type { CashFlowPeriodData } from '@bt/shared/types';
-import { format, parseISO } from 'date-fns';
+import { endOfDay, format, parseISO } from 'date-fns';
 import { describe, expect, it } from 'vitest';
 
-import { buildSavingsRateLine, computeTrendPeriods, sliceCashFlowTotals } from './helpers';
+import {
+  buildSavingsRateLine,
+  computeProjectedNet,
+  computeRemainingWhatIfPay,
+  computeTrendPeriods,
+  computeUpcoming,
+  getRemainingEstimateRange,
+  sliceCashFlowTotals,
+} from './helpers';
 
 const ymd = (date: Date) => format(date, 'yyyy-MM-dd');
 
@@ -236,5 +244,110 @@ describe('buildSavingsRateLine', () => {
         buckets: [bucket({ income: 0, expenses: 0 }), bucket({ income: 0, expenses: 300, isInProgress: true })],
       }),
     ).toEqual({ points: [null, null], segments: [], zeroYPercent: null });
+  });
+});
+
+describe('computeUpcoming', () => {
+  it('returns only what the scheduled sources add to the posted totals', () => {
+    expect(
+      computeUpcoming({ posted: { income: 100, expenses: 700 }, withScheduled: { income: 600, expenses: 950 } }),
+    ).toEqual({ income: 500, expenses: 250 });
+  });
+
+  it('is unchanged in total when a scheduled payment posts', () => {
+    const scheduled = { posted: { income: 0, expenses: 200 }, withScheduled: { income: 500, expenses: 240 } };
+    // The 500 deposit and the 40 bill moved into the posted totals and left the schedule.
+    const posted = { posted: { income: 500, expenses: 240 }, withScheduled: { income: 500, expenses: 240 } };
+
+    const net = ({ posted: totals, withScheduled }: typeof scheduled) =>
+      computeProjectedNet({
+        postedNet: totals.income - totals.expenses,
+        upcoming: computeUpcoming({ posted: totals, withScheduled }),
+        whatIfPay: 0,
+      });
+
+    expect(computeUpcoming(posted)).toEqual({ income: 0, expenses: 0 });
+    expect(net(posted)).toBe(net(scheduled));
+  });
+
+  it('drops float noise', () => {
+    expect(
+      computeUpcoming({ posted: { income: 0.1, expenses: 0.3 }, withScheduled: { income: 0.3, expenses: 0.3 } }),
+    ).toEqual({ income: 0.2, expenses: 0 });
+  });
+});
+
+describe('computeProjectedNet', () => {
+  it('adds upcoming income and the what-if pay, and takes off upcoming bills', () => {
+    expect(computeProjectedNet({ postedNet: -300, upcoming: { income: 0, expenses: 50 }, whatIfPay: 500 })).toBe(150);
+    expect(computeProjectedNet({ postedNet: -300, upcoming: { income: 400, expenses: 50 }, whatIfPay: 0 })).toBe(50);
+  });
+});
+
+describe('computeRemainingWhatIfPay', () => {
+  it.each([
+    { name: 'nothing posted since', postedIncome: 100, expected: 500 },
+    { name: 'one part of a split deposit posted', postedIncome: 300, expected: 300 },
+    { name: 'all of it posted', postedIncome: 600, expected: 0 },
+    { name: 'more than expected posted', postedIncome: 900, expected: 0 },
+    { name: 'earlier income was removed', postedIncome: 0, expected: 500 },
+  ])('$name', ({ postedIncome, expected }) => {
+    expect(computeRemainingWhatIfPay({ amount: 500, postedIncomeAtEntry: 100, postedIncome })).toBe(expected);
+  });
+});
+
+describe('getRemainingEstimateRange', () => {
+  const rangeOf = ({
+    period: [from, to],
+    prev: [prevFrom, prevTo],
+    now,
+    isMonthAligned = true,
+  }: {
+    period: [string, string];
+    prev: [string, string];
+    now: string;
+    isMonthAligned?: boolean;
+  }) => {
+    const range = getRemainingEstimateRange({
+      period: { from: parseISO(from), to: endOfDay(parseISO(to)) },
+      prevPeriod: { from: parseISO(prevFrom), to: endOfDay(parseISO(prevTo)) },
+      isMonthAligned,
+      now: parseISO(now),
+    });
+    return range && [ymd(range.from), ymd(range.to)];
+  };
+  const JULY = { period: ['2026-07-01', '2026-07-31'], prev: ['2026-06-01', '2026-06-30'] } as {
+    period: [string, string];
+    prev: [string, string];
+  };
+
+  it('starts the day after the matching day of the previous month', () => {
+    expect(rangeOf({ ...JULY, now: '2026-07-14T15:00:00' })).toEqual(['2026-06-15', '2026-06-30']);
+  });
+
+  it('follows a pay period that spans two months', () => {
+    expect(
+      rangeOf({ period: ['2026-09-22', '2026-10-21'], prev: ['2026-08-22', '2026-09-21'], now: '2026-10-05T09:00:00' }),
+    ).toEqual(['2026-09-06', '2026-09-21']);
+  });
+
+  it('shifts a custom range by its length', () => {
+    expect(
+      rangeOf({
+        period: ['2026-07-11', '2026-07-20'],
+        prev: ['2026-07-01', '2026-07-10'],
+        now: '2026-07-15T09:00:00',
+        isMonthAligned: false,
+      }),
+    ).toEqual(['2026-07-06', '2026-07-10']);
+  });
+
+  it('is null outside the period and when no matching days are left', () => {
+    expect(
+      rangeOf({ period: ['2026-02-01', '2026-02-28'], prev: ['2026-01-01', '2026-01-31'], now: '2026-02-28T12:00:00' }),
+    ).toBeNull();
+    expect(rangeOf({ ...JULY, now: '2026-06-30T12:00:00' })).toBeNull();
+    expect(rangeOf({ ...JULY, now: '2026-08-01T00:00:00' })).toBeNull();
+    expect(rangeOf({ ...JULY, now: '2026-07-31T12:00:00' })).toBeNull();
   });
 });

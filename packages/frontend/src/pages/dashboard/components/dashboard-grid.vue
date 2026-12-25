@@ -8,7 +8,13 @@ import { computed, inject, provide, ref, useTemplateRef, watch } from 'vue';
 import { DASHBOARD_LAYOUT_KEY } from '../composables/use-dashboard-layout';
 import { useWidgetResize } from '../composables/use-widget-resize';
 import type { Period } from '../types';
-import { DASHBOARD_GAP_PX, DASHBOARD_GRID_COLS, DASHBOARD_ROW_HEIGHT_PX, sortByPosition } from '../utils/place-widgets';
+import {
+  DASHBOARD_GAP_PX,
+  DASHBOARD_GRID_COLS,
+  DASHBOARD_ROW_HEIGHT_PX,
+  budgetFirst,
+  sortByPosition,
+} from '../utils/place-widgets';
 import DashboardWidgetSlot from './dashboard-widget-slot.vue';
 
 defineProps<{
@@ -43,7 +49,11 @@ const gridStyle = computed(() => ({
   gridAutoRows: `${DASHBOARD_ROW_HEIGHT_PX}px`,
 }));
 
-const stackedWidgets = computed(() => sortByPosition({ widgets: layout.value }));
+// A narrow desktop window stacks too and a sideways phone is wider than one, so the pointer tells them apart.
+const stackedWidgets = computed(() => {
+  const widgets = sortByPosition({ widgets: layout.value });
+  return hasFinePointer.value ? widgets : budgetFirst({ widgets });
+});
 const canRemove = computed(() => layout.value.length > 1);
 
 const { startResize, liveRect } = useWidgetResize({

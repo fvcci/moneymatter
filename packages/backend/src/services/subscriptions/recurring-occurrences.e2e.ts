@@ -236,4 +236,241 @@ describe('GET /subscriptions/occurrences', () => {
       day({ days: 7 }),
     ]);
   });
+
+  it('drops the occurrence a manually linked payment covers and keeps every other one', async () => {
+    const range = { from: day({ days: 0 }), to: day({ days: 27 }) };
+    const account = await helpers.createAccount({ raw: true });
+
+    const scheduled = ({ name, due, maxOccurrences }: { name: string; due: number; maxOccurrences?: number }) =>
+      subscription({
+        name,
+        frequency: SUBSCRIPTION_FREQUENCIES.weekly,
+        startDate: day({ days: due }),
+        dueDate: day({ days: due }),
+        maxOccurrences,
+      });
+    // Tolerance is 1 day, so a payment halfway between two due dates is in reach of both.
+    const everyOtherDay = ({ name, due }: { name: string; due: number }) =>
+      subscription({
+        name,
+        frequency: SUBSCRIPTION_FREQUENCIES.custom,
+        intervalUnit: SUBSCRIPTION_INTERVAL_UNITS.day,
+        intervalCount: 2,
+        startDate: day({ days: due }),
+        dueDate: day({ days: due }),
+        maxOccurrences: 3,
+      });
+    const linkPayment = async ({ id, days, isPlanned = false }: { id: string; days: number; isPlanned?: boolean }) => {
+      const payload = helpers.buildTransactionPayload({
+        accountId: account.id,
+        amount: 20,
+        transactionType: TRANSACTION_TYPES.expense,
+        time: `${day({ days })}T00:00:00.000Z`,
+      });
+      const [tx] = isPlanned
+        ? await helpers.createPlannedTransaction({ payload, raw: true })
+        : await helpers.createTransaction({ payload, raw: true });
+      await helpers.linkTransactionsToSubscription({ id, transactionIds: [tx.id], raw: true });
+      return tx.id;
+    };
+
+    // Weekly tolerance is 3 days.
+    const early = await scheduled({ name: 'Paid early', due: 2 });
+    const earlyPaymentId = await linkPayment({ id: early.id, days: -1 });
+    const late = await scheduled({ name: 'Paid late', due: -3 });
+    await linkPayment({ id: late.id, days: -2 });
+    await linkPayment({ id: late.id, days: 5, isPlanned: true });
+    await linkPayment({ id: (await scheduled({ name: 'Past tolerance', due: 3 })).id, days: -1 });
+    await linkPayment({ id: (await scheduled({ name: 'Two overdue', due: -10 })).id, days: -10 });
+
+    const twice = await scheduled({ name: 'Paid in two parts', due: -1, maxOccurrences: 3 });
+    await linkPayment({ id: twice.id, days: -1 });
+    await linkPayment({ id: twice.id, days: 0 });
+
+    const paid = await everyOtherDay({ name: 'Paid neighbor', due: -2 });
+    await helpers.payOpenSubscriptionPeriod({ id: paid.id });
+    await linkPayment({ id: paid.id, days: -1 });
+
+    const skipped = await everyOtherDay({ name: 'Skipped neighbor', due: -2 });
+    const skippedPeriod = await helpers.getOpenSubscriptionPeriod({ id: skipped.id });
+    await helpers.skipSubscriptionPeriod({ id: skipped.id, periodId: skippedPeriod.id, raw: true });
+    await linkPayment({ id: skipped.id, days: -1 });
+
+    // Its payment already settled the period before, although it lands on the next due date.
+    const settled = await everyOtherDay({ name: 'Settled payment', due: -2 });
+    const settledPeriod = await helpers.getOpenSubscriptionPeriod({ id: settled.id });
+    await helpers.markSubscriptionPeriodPaid({
+      id: settled.id,
+      periodId: settledPeriod.id,
+      transactionId: await linkPayment({ id: settled.id, days: 0 }),
+      raw: true,
+    });
+
+    // The plan's nearest due date is the paid one, so it must not move on to the next.
+    const paidAndPlanned = await everyOtherDay({ name: 'Paid and planned', due: 0 });
+    await linkPayment({ id: paidAndPlanned.id, days: 0 });
+    await linkPayment({ id: paidAndPlanned.id, days: 1, isPlanned: true });
+
+    const occurrences = await helpers.getSubscriptionOccurrences({ ...range, raw: true });
+    const withoutPlans = await helpers.getSubscriptionOccurrences({ ...range, excludePlanned: true, raw: true });
+
+    const cases = [
+      { name: 'Paid early', dates: [9, 16, 23] },
+      { name: 'Paid late', dates: [11, 18, 25], withoutPlans: [4, 11, 18, 25] },
+      { name: 'Past tolerance', dates: [3, 10, 17, 24] },
+      // The payment covers the older due date; the one 3 days ago is still owed, so it lands on today.
+      { name: 'Two overdue', dates: [0, 4, 11, 18, 25] },
+      { name: 'Paid in two parts', dates: [6, 13] },
+      { name: 'Paid neighbor', dates: [0, 2] },
+      { name: 'Skipped neighbor', dates: [0, 2] },
+      { name: 'Settled payment', dates: [0, 2] },
+      { name: 'Paid and planned', dates: [2, 4] },
+    ];
+    for (const { name, dates, withoutPlans: unplanned = dates } of cases) {
+      expect({
+        name,
+        dates: datesOf({ occurrences, name }),
+        withoutPlans: datesOf({ occurrences: withoutPlans, name }),
+      }).toEqual({
+        name,
+        dates: dates.map((days) => day({ days })),
+        withoutPlans: unplanned.map((days) => day({ days })),
+      });
+    }
+    expect(occurrences.find((occurrence) => occurrence.name === 'Two overdue')).toMatchObject({
+      date: day({ days: 0 }),
+      dueDate: day({ days: -3 }),
+    });
+
+    // Reading leaves the period open, and unlinking the payment brings its occurrence back.
+    expect((await helpers.getOpenSubscriptionPeriod({ id: early.id })).dueDate).toBe(day({ days: 2 }));
+    // Reverting a period with a linked real transaction detaches the match. The transaction remains posted.
+    const period = await helpers.getOpenSubscriptionPeriod({ id: early.id });
+    await helpers.markSubscriptionPeriodPaid({
+      id: early.id,
+      periodId: period.id,
+      transactionId: earlyPaymentId,
+      raw: true,
+    });
+    await helpers.revertSubscriptionPeriod({ id: early.id, periodId: period.id, raw: true });
+    const reopened = await helpers.getSubscriptionOccurrences({ ...range, raw: true });
+    expect(datesOf({ occurrences: reopened, name: 'Paid early' })).toContain(day({ days: 2 }));
+    expect(await helpers.getTransactionById({ id: earlyPaymentId, raw: true })).toMatchObject({ amount: 20 });
+    await helpers.linkTransactionsToSubscription({ id: early.id, transactionIds: [earlyPaymentId], raw: true });
+    await helpers.unlinkTransactionsFromSubscription({ id: early.id, transactionIds: [earlyPaymentId], raw: true });
+    const unlinked = await helpers.getSubscriptionOccurrences({ ...range, raw: true });
+    expect(datesOf({ occurrences: unlinked, name: 'Paid early' })).toEqual([2, 9, 16, 23].map((days) => day({ days })));
+  });
+
+  it('leaves out dates settled after a reopened one, and matches linked payments by local day', async () => {
+    const range = { from: day({ days: 0 }), to: day({ days: 27 }) };
+    const account = await helpers.createAccount({ raw: true });
+
+    const weekly = ({ name, due, maxOccurrences }: { name: string; due: number; maxOccurrences?: number }) =>
+      subscription({
+        name,
+        frequency: SUBSCRIPTION_FREQUENCIES.weekly,
+        startDate: day({ days: due }),
+        dueDate: day({ days: due }),
+        maxOccurrences,
+      });
+    const linkPayment = async ({ id, time }: { id: string; time: string }) => {
+      const [tx] = await helpers.createTransaction({
+        payload: helpers.buildTransactionPayload({
+          accountId: account.id,
+          amount: 20,
+          transactionType: TRANSACTION_TYPES.expense,
+          time,
+        }),
+        raw: true,
+      });
+      await helpers.linkTransactionsToSubscription({ id, transactionIds: [tx.id], raw: true });
+    };
+    const expectDates = async ({ cases }: { cases: { name: string; dates: number[] }[] }) => {
+      const occurrences = await helpers.getSubscriptionOccurrences({ ...range, raw: true });
+      expect(cases.map(({ name }) => ({ name, dates: datesOf({ occurrences, name }) }))).toEqual(
+        cases.map(({ name, dates }) => ({ name, dates: dates.map((days) => day({ days })) })),
+      );
+    };
+
+    // Settles the first two payments, then reopens the first.
+    const reopened = async ({
+      settleSecond,
+      moveThirdTo,
+      ...params
+    }: Parameters<typeof weekly>[0] & { settleSecond: 'pay' | 'skip'; moveThirdTo?: number }) => {
+      const { id } = await weekly(params);
+      const first = await helpers.getOpenSubscriptionPeriod({ id });
+      await helpers.payOpenSubscriptionPeriod({ id });
+      if (settleSecond === 'pay') {
+        await helpers.payOpenSubscriptionPeriod({ id });
+      } else {
+        const second = await helpers.getOpenSubscriptionPeriod({ id });
+        await helpers.skipSubscriptionPeriod({ id, periodId: second.id, raw: true });
+      }
+      if (moveThirdTo !== undefined) {
+        const third = await helpers.getOpenSubscriptionPeriod({ id });
+        await helpers.moveSubscriptionPeriod({
+          id,
+          periodId: third.id,
+          dueDate: day({ days: moveThirdTo }),
+          raw: true,
+        });
+      }
+      await helpers.revertSubscriptionPeriod({ id, periodId: first.id, raw: true });
+      return id;
+    };
+
+    await reopened({ name: 'Later paid', due: 1, settleSecond: 'pay' });
+    await reopened({ name: 'Later skipped', due: 1, settleSecond: 'skip' });
+    await reopened({ name: 'Capped', due: 1, settleSecond: 'pay', maxOccurrences: 3 });
+    // Both payments were settled, so no third period exists.
+    await reopened({ name: 'Cap used up', due: 1, settleSecond: 'skip', maxOccurrences: 2 });
+    // The schedule keeps its day after a payment moved by hand.
+    await reopened({ name: 'Third moved', due: 1, settleSecond: 'pay', moveThirdTo: 16 });
+    // The linked payment is nearest to the later paid date, so the reopened one is still owed.
+    const overdueId = await reopened({ name: 'Reopened overdue', due: -8, settleSecond: 'pay' });
+    await linkPayment({ id: overdueId, time: `${day({ days: -2 })}T12:00:00.000Z` });
+
+    await expectDates({
+      cases: [
+        { name: 'Later paid', dates: [1, 15, 22] },
+        { name: 'Later skipped', dates: [1, 15, 22] },
+        { name: 'Capped', dates: [1, 15] },
+        { name: 'Cap used up', dates: [1] },
+        { name: 'Third moved', dates: [1, 16, 22] },
+        { name: 'Reopened overdue', dates: [0, 6, 13, 20, 27] },
+      ],
+    });
+
+    // Weekly tolerance is 3 days. In New York this is the evening of the day before, 3 days after the first due date.
+    const evening = `${day({ days: -1 })}T01:00:00.000Z`;
+    await linkPayment({ id: (await weekly({ name: 'Evening', due: -5, maxOccurrences: 3 })).id, time: evening });
+    const paidBefore = await weekly({ name: 'Evening after paid', due: -5 });
+    await helpers.payOpenSubscriptionPeriod({ id: paidBefore.id });
+    await linkPayment({ id: paidBefore.id, time: evening });
+    // On Kiritimati (UTC+14) this is already the next day, 3 days before the due date.
+    const early = await weekly({ name: 'Early', due: 2 });
+    await linkPayment({ id: early.id, time: `${day({ days: -2 })}T12:00:00.000Z` });
+
+    await expectDates({
+      cases: [
+        { name: 'Evening', dates: [0, 9] },
+        { name: 'Evening after paid', dates: [9, 16, 23] },
+        { name: 'Early', dates: [2, 9, 16, 23] },
+      ],
+    });
+
+    await helpers.patchUserSettings({ patch: { timezone: 'America/New_York' } });
+    await expectDates({
+      cases: [
+        { name: 'Evening', dates: [2, 9] },
+        { name: 'Evening after paid', dates: [2, 9, 16, 23] },
+        { name: 'Early', dates: [2, 9, 16, 23] },
+      ],
+    });
+
+    await helpers.patchUserSettings({ patch: { timezone: 'Pacific/Kiritimati' } });
+    await expectDates({ cases: [{ name: 'Early', dates: [9, 16, 23] }] });
+  });
 });

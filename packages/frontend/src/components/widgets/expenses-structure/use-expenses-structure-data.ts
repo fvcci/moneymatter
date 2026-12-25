@@ -2,16 +2,24 @@ import { getSpendingsByCategories } from '@/api';
 import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
 import { type MetricType, metricTransactionType } from '@/common/utils/analytics-metric';
 import { getLevelCategoryIds } from '@/common/utils/category-tree';
+import { useUserSettings } from '@/composable/data-queries/user-settings';
 import { useAnimatedNumber } from '@/composable/use-animated-number';
+import { useDateLocale } from '@/composable/use-date-locale';
 import { calculatePercentageDifference } from '@/js/helpers';
 import { useCategoriesStore } from '@/stores';
 import { keepPreviousData, useQuery } from '@tanstack/vue-query';
-import { differenceInDays, endOfMonth, format, isSameMonth, startOfMonth, subDays, subMonths } from 'date-fns';
+import { useNow } from '@vueuse/core';
+import { format, isSameMonth } from 'date-fns';
 import { storeToRefs } from 'pinia';
 import { type Ref, computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
+import { formatDayRange, getPeriodComparison } from './comparison-period';
 import { buildLevelSlices, getLevelTotal } from './drill-down';
+
+const NOW_REFRESH_MS = 60_000;
+
+const toPeriodKey = ({ from, to }: { from: Date; to: Date }) => `${from.getTime()}-${to.getTime()}`;
 
 export function useExpensesStructureData({
   selectedPeriod,
@@ -31,19 +39,23 @@ export function useExpensesStructureData({
   drilledCategoryId: Ref<string | null>;
 }) {
   const { t } = useI18n();
+  const { format: formatLocal } = useDateLocale();
   const { categories, categoriesMap } = storeToRefs(useCategoriesStore());
+  const { data: userSettings } = useUserSettings();
+  const payday = computed(() => userSettings.value?.payday ?? 1);
+  const now = useNow({ interval: NOW_REFRESH_MS });
 
-  const periodQueryKey = computed(() => `${selectedPeriod().from.getTime()}-${selectedPeriod().to.getTime()}`);
+  const periodQueryKey = computed(() => toPeriodKey(selectedPeriod()));
 
   const hasExcludedStats = computed(() => excludedCategoryIds.value.length > 0);
 
   const periodLabel = computed(() => {
     const from = selectedPeriod().from;
     const to = selectedPeriod().to;
-    const now = new Date();
 
-    if (isSameMonth(now, to) && isSameMonth(from, to)) {
-      return t('dashboard.widgets.expensesStructure.today');
+    // The headline covers the whole selection, so the current month names both ends instead of today.
+    if (isSameMonth(now.value, to) && isSameMonth(from, to)) {
+      return formatDayRange({ period: { from, to }, format: formatLocal });
     }
 
     if (isSameMonth(from, to)) {
@@ -60,6 +72,8 @@ export function useExpensesStructureData({
 
     return `${format(from, 'MMM d, yyyy')} - ${format(to, 'MMM d, yyyy')}`;
   });
+
+  const includesScheduled = computed(() => includePlanned.value || includeRecurring.value);
 
   const excludedKey = computed(
     () => `${excludedCategoryIds.value.join(',')}:planned-${includePlanned.value}:recurring-${includeRecurring.value}`,
@@ -102,41 +116,47 @@ export function useExpensesStructureData({
     enabled: isScheduledConfigReady,
   });
 
-  // Calculate previous period. For full-month selections, use the full previous month
-  // to avoid skipping days (e.g., Feb 28 days vs Jan 31 days).
-  // For custom date ranges, fall back to same-duration comparison.
-  const prevPeriod = computed(() => {
-    const { from, to } = selectedPeriod();
+  const comparison = computed(() =>
+    getPeriodComparison({ period: selectedPeriod(), now: now.value, payday: payday.value }),
+  );
+  const isMonthToDate = computed(() => comparison.value.isMonthToDate);
+  const toDatePeriodKey = computed(() => toPeriodKey(comparison.value.current));
+  const prevPeriodKey = computed(() => toPeriodKey(comparison.value.previous));
 
-    const isFullMonth = isSameMonth(from, to) && from.getDate() === 1 && to.getDate() === endOfMonth(to).getDate();
-
-    if (isFullMonth) {
-      const prevMonth = subMonths(from, 1);
-      return { from: startOfMonth(prevMonth), to: endOfMonth(prevMonth) };
-    }
-
-    const durationInDays = differenceInDays(to, from) + 1;
-    const prevTo = subDays(from, 1);
-    const prevFrom = subDays(from, durationInDays);
-
-    return { from: prevFrom, to: prevTo };
+  // The headline total covers the whole month, including planned and recurring amounts still ahead,
+  // so the elapsed days need a total of their own.
+  const {
+    data: toDateSpendings,
+    isFetching: isToDateFetching,
+    isError: isToDateError,
+    refetch: refetchToDate,
+  } = useQuery({
+    queryKey: [...VUE_QUERY_CACHE_KEYS.widgetExpensesStructureTotal, toDatePeriodKey, excludedKey, levelKey],
+    queryFn: () => fetchSpendings(comparison.value.current),
+    staleTime: Infinity,
+    enabled: computed(() => isScheduledConfigReady.value && isMonthToDate.value),
   });
 
   const {
     data: prevSpendingsByCategories,
     isFetching: isPrevSpendingsFetching,
     isError: isPrevError,
+    isPlaceholderData: isPrevPlaceholderData,
     refetch: refetchPrev,
   } = useQuery({
-    queryKey: [...VUE_QUERY_CACHE_KEYS.widgetExpensesStructurePrevTotal, periodQueryKey, excludedKey, levelKey],
-    queryFn: () => fetchSpendings(prevPeriod.value),
+    queryKey: [...VUE_QUERY_CACHE_KEYS.widgetExpensesStructurePrevTotal, prevPeriodKey, excludedKey, levelKey],
+    queryFn: () => fetchSpendings(comparison.value.previous),
     staleTime: Infinity,
     placeholderData: keepPreviousData,
     enabled: isScheduledConfigReady,
   });
 
   const isWidgetDataFetching = computed(
-    () => isSpendingsByCategoriesFetching.value || isPrevSpendingsFetching.value || !isScheduledConfigReady.value,
+    () =>
+      isSpendingsByCategoriesFetching.value ||
+      isToDateFetching.value ||
+      isPrevSpendingsFetching.value ||
+      !isScheduledConfigReady.value,
   );
 
   // Placeholder rows belong to the previous level, so slices keep that level's drill until fresh data lands.
@@ -162,27 +182,52 @@ export function useExpensesStructureData({
     value: totalAmount,
   });
 
+  const comparedTotal = computed<number | null>(() => {
+    if (!isMonthToDate.value) return totalAmount.value;
+    if (isToDateError.value || !toDateSpendings.value) return null;
+    return getLevelTotal({ spendings: toDateSpendings.value, excludedCategoryIds: excludedCategoryIds.value });
+  });
+
   const periodDiff = computed<number | null>(() => {
-    if (isPrevError.value || !prevSpendingsByCategories.value) return null;
+    // Placeholder rows belong to another period or level, so a percent built on them matches neither side.
+    if (isPlaceholderData.value || isPrevPlaceholderData.value) return null;
+    if (isPrevError.value || !prevSpendingsByCategories.value || comparedTotal.value === null) return null;
     const prevTotal = getLevelTotal({
       spendings: prevSpendingsByCategories.value,
       excludedCategoryIds: excludedCategoryIds.value,
     });
-    return Number(Number(calculatePercentageDifference(totalAmount.value, prevTotal)).toFixed(2));
+    return Number(Number(calculatePercentageDifference(comparedTotal.value, prevTotal)).toFixed(2));
   });
+
+  /** The elapsed days' own total, which the percent is built on; null when the headline is what gets compared. */
+  const toDateAmount = computed(() => (isMonthToDate.value && periodDiff.value !== null ? comparedTotal.value : null));
+
+  const comparisonLabel = computed(() =>
+    isMonthToDate.value
+      ? t('dashboard.widgets.expensesStructure.monthToDateComparison', {
+          current: formatDayRange({ period: comparison.value.current, format: formatLocal }),
+          previous: formatDayRange({ period: comparison.value.previous, format: formatLocal }),
+        })
+      : t('dashboard.widgets.expensesStructure.vsPreviousPeriod'),
+  );
 
   const isDataEmpty = computed(() => chartData.value.length === 0);
   const hasData = computed(() => spendingsByCategories.value !== undefined);
   const showError = computed(() => isError.value && !hasData.value);
 
-  const refetch = () => Promise.all([refetchCurrent(), refetchPrev()]);
+  // `refetch` ignores `enabled`, so the month-to-date request is skipped here when nothing reads it.
+  const refetch = () =>
+    Promise.all([refetchCurrent(), refetchPrev(), ...(isMonthToDate.value ? [refetchToDate()] : [])]);
 
   return {
     hasExcludedStats,
     periodLabel,
+    includesScheduled,
     isWidgetDataFetching,
     animatedTotal,
     periodDiff,
+    toDateAmount,
+    comparisonLabel,
     showError,
     refetch,
     chartData,

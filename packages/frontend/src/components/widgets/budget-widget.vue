@@ -1,5 +1,10 @@
 <script lang="ts" setup>
-import { loadBudgetPlanPeriodView, loadBudgetPlanPeriods, loadBudgetPlans } from '@/api/budget-plans';
+import {
+  loadBudgetPlanPeriodView,
+  loadBudgetPlanPeriods,
+  loadBudgetPlanScheduled,
+  loadBudgetPlans,
+} from '@/api/budget-plans';
 import type { DashboardWidgetConfig } from '@/api/user-settings';
 import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
 import SlidingPanels from '@/components/common/sliding-panels.vue';
@@ -23,11 +28,9 @@ import {
   linePaceOf,
   paceStateOf,
   periodProgress,
-  periodSpend,
 } from '@/pages/budget/helpers';
 import { ROUTES_NAMES } from '@/routes/constants';
 import { useRootStore } from '@/stores';
-import type { BudgetPlanPeriodViewLine } from '@bt/shared/types';
 import { ArrowLeftIcon, ArrowUpRightIcon, CheckIcon, ChevronRightIcon, WalletIcon } from '@lucide/vue';
 import { useQuery } from '@tanstack/vue-query';
 import { createReusableTemplate, useElementVisibility, useScroll } from '@vueuse/core';
@@ -35,6 +38,7 @@ import { storeToRefs } from 'pinia';
 import { type Ref, computed, inject, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
+import { type BudgetWidgetAnnualLine, type BudgetWidgetLine, summarizeBudget } from './budget-widget-summary';
 import {
   CATEGORY_SORT_LABELS,
   CATEGORY_SORT_OPTIONS,
@@ -47,8 +51,8 @@ import { useDashboardWidgetSize } from './dashboard-widget-context';
 
 const { t } = useI18n();
 const { isAppInitialized } = storeToRefs(useRootStore());
-const { formatBaseCurrency, formatShortBaseCurrency } = useFormatCurrency();
-const { locale } = useDateLocale();
+const { formatBaseCurrency, formatShortBaseCurrency, baseCurrencyDecimals } = useFormatCurrency();
+const { formatDay, locale } = useDateLocale();
 const { rowBars } = useGridDisplayOptions();
 const { addErrorNotification } = useNotificationCenter();
 const { isShort } = useDashboardWidgetSize();
@@ -58,7 +62,9 @@ const saveWidgetConfig =
   inject<(params: { id: string; config: Record<string, unknown> }) => Promise<void>>('dashboard-save-widget-config');
 
 const [DefineRing, Ring] = createReusableTemplate<{ strokeWidth: number; showTick?: boolean }>();
-const [DefineLine, Line] = createReusableTemplate<{ line: BudgetPlanPeriodViewLine }>();
+// Don't forward the raw amounts to DOM attributes when the displayed values are masked.
+const [DefineAmount, Amount] = createReusableTemplate<{ label: string; amount: number }>({ inheritAttrs: false });
+const [DefineLine, Line] = createReusableTemplate<{ row: BudgetWidgetLine }>({ inheritAttrs: false });
 
 const plansQuery = useQuery({
   queryKey: VUE_QUERY_CACHE_KEYS.budgetPlansList,
@@ -85,34 +91,70 @@ const viewQuery = useQuery({
   enabled: computed(() => Boolean(planId.value && periodId.value)),
 });
 
-const view = computed(() => viewQuery.data.value);
+const scheduledQuery = useQuery({
+  queryKey: computed(() => [...VUE_QUERY_CACHE_KEYS.budgetPlanScheduled, planId.value, periodId.value]),
+  queryFn: () => loadBudgetPlanScheduled({ planId: planId.value!, periodId: periodId.value! }),
+  enabled: computed(() => Boolean(planId.value && periodId.value)),
+});
+
 const queries = [plansQuery, periodsQuery, viewQuery];
 
-const isFetching = computed(() => queries.some((query) => query.isFetching.value));
+const isFetching = computed(() => [...queries, scheduledQuery].some((query) => query.isFetching.value));
 const hasNoPlan = computed(() => plansQuery.isSuccess.value && !planId.value);
 const hasNoPeriod = computed(() => periodsQuery.isSuccess.value && !periodId.value);
-const isError = computed(() => !view.value && (hasNoPeriod.value || queries.some((query) => query.isError.value)));
+const isError = computed(() => hasNoPeriod.value || queries.some((query) => query.isError.value));
 // The plan list is refetched every time: a plan deleted elsewhere fails the other two while the list still looks fine.
 const retry = () => {
-  for (const query of queries) if (query === plansQuery || query.isError.value) void query.refetch();
+  for (const query of [...queries, scheduledQuery]) {
+    if (query === plansQuery || query.isError.value) void query.refetch();
+  }
 };
+
+// Keep the last complete set while a payment moves from scheduled bills to activity.
+const inputs = computed(() => ({
+  planId: planId.value,
+  view: viewQuery.data.value,
+  periods: periodsQuery.data.value ?? [],
+  scheduled: scheduledQuery.isSuccess.value ? (scheduledQuery.data.value ?? null) : null,
+}));
+const snapshot = computed<typeof inputs.value | null>((previous) => {
+  if (isError.value || !planId.value || !periodId.value || !viewQuery.data.value) return null;
+  if (isFetching.value || scheduledQuery.isPending.value) {
+    if (previous?.planId === planId.value && previous.view?.period.id === periodId.value) return previous;
+    // On return to the dashboard the complete pair can already be in the query cache.
+    return scheduledQuery.isSuccess.value && viewQuery.isSuccess.value ? inputs.value : null;
+  }
+  return inputs.value;
+});
+const view = computed(() => snapshot.value?.view);
+const areBillsKnown = computed(() => !!snapshot.value?.scheduled);
+const summary = computed(() =>
+  snapshot.value && view.value
+    ? summarizeBudget({
+        view: view.value,
+        periods: snapshot.value.periods,
+        scheduled: snapshot.value.scheduled,
+        decimals: baseCurrencyDecimals.value,
+      })
+    : null,
+);
+const everyday = computed(() => summary.value?.everyday);
 
 const RING_RADIUS = 15;
 const HEADLINE_RING_STROKE = 3;
 const HEADER_RING_STROKE = 6;
 
-const spend = computed(() => (view.value ? periodSpend({ header: view.value.header }) : { funded: 0, percent: 0 }));
-const spentPercent = computed(() => spend.value.percent);
-const funded = computed(() => spend.value.funded);
-const available = computed(() => view.value?.header.totalAvailable ?? 0);
-const isOver = computed(() => available.value < 0);
-const planPace = computed(() => aggregatePace({ lines: view.value?.lines ?? [] }));
+const spentPercent = computed(() => everyday.value?.spentPercent ?? 0);
+const committedPercent = computed(() => everyday.value?.committedPercent ?? 0);
+const remaining = computed(() => everyday.value?.remaining ?? 0);
+const isOver = computed(() => remaining.value < 0);
+const planPace = computed(() => aggregatePace({ lines: (everyday.value?.rows ?? []).map((row) => row.line) }));
 const isAhead = computed(
   () =>
     paceStateOf({
       spentPercent: spentPercent.value,
       expectedPercent: planPace.value?.expectedPercent ?? null,
-      available: available.value,
+      available: remaining.value,
     }) === 'ahead',
 );
 
@@ -134,9 +176,21 @@ const ringTick = computed(() => {
 
 const headerHeadline = computed(() =>
   t(isOver.value ? 'dashboard.widgets.budget.headerOver' : 'dashboard.widgets.budget.headerLeft', {
-    amount: formatBaseCurrency(Math.abs(available.value)),
+    amount: formatBaseCurrency(Math.abs(remaining.value)),
   }),
 );
+
+const headlineLabel = computed(() => {
+  if (areBillsKnown.value) {
+    return t(isOver.value ? 'dashboard.widgets.budget.overAfterBills' : 'dashboard.widgets.budget.leftAfterBills');
+  }
+  return t(isOver.value ? 'dashboard.widgets.budget.overBeforeBills' : 'dashboard.widgets.budget.leftBeforeBills');
+});
+
+const fundedLabel = ({ funded }: { funded: NonNullable<BudgetWidgetAnnualLine['funded']> }) =>
+  funded.since
+    ? t('dashboard.widgets.budget.annual.fundedSince', { date: formatDay({ day: funded.since }) })
+    : t('dashboard.widgets.budget.annual.funded');
 
 const periodLabel = computed(() =>
   view.value ? formatPeriodShortLabel({ ...view.value.period, locale: locale.value }) : '',
@@ -154,14 +208,15 @@ const sortBy = computed<BudgetSort>(
   () => SORT_OPTIONS.find((option) => option === widgetConfigRef?.value?.config?.sortBy) ?? 'custom',
 );
 
-const lines = computed(() => {
+const everydayRows = computed(() => {
+  const rowById = new Map((everyday.value?.rows ?? []).map((row) => [row.line.lineId, row]));
   const { ungrouped, groups } = groupLines({
-    lines: view.value?.lines ?? [],
+    lines: [...rowById.values()].map((row) => row.line),
     groups: view.value?.groups ?? [],
   });
-  const rows = [...ungrouped, ...groups.flatMap((section) => section.lines)];
-  if (sortBy.value === 'overspent') return rows.sort((a, b) => a.available - b.available);
-  return sortCategoryRows({ rows, sortBy: sortBy.value, getAmount: (line) => line.activity });
+  const rows = [...ungrouped, ...groups.flatMap((section) => section.lines)].map((line) => rowById.get(line.lineId)!);
+  if (sortBy.value === 'overspent') return rows.sort((a, b) => a.remaining - b.remaining);
+  return sortCategoryRows({ rows, sortBy: sortBy.value, getAmount: (row) => row.line.activity });
 });
 
 const isSettingsOpen = ref(false);
@@ -198,7 +253,7 @@ const scrollRef = computed<HTMLElement | null>(() => scrollAreaRef.value?.viewpo
 const headlineRef = useTemplateRef<HTMLElement>('headlineRef');
 const { arrivedState, measure } = useScroll(scrollRef);
 // useScroll measures on mount and on scroll only, and the scroll area mounts after the data arrives.
-watch([scrollRef, view], () => measure(), { flush: 'post' });
+watch([scrollRef, summary], () => measure(), { flush: 'post' });
 const isHeadlineVisible = useElementVisibility(headlineRef, {
   scrollTarget: scrollRef,
   initialValue: true,
@@ -216,6 +271,18 @@ const showHeaderHeadline = computed(() => !!headlineRef.value && !isHeadlineVisi
         fill="none"
         class="stroke-foreground/10"
         :stroke-width="strokeWidth"
+      />
+      <circle
+        v-if="committedPercent > spentPercent"
+        :cx="RING_CENTER"
+        :cy="RING_CENTER"
+        :r="RING_RADIUS"
+        fill="none"
+        path-length="100"
+        stroke-linecap="round"
+        class="stroke-foreground/30 transition-[stroke-dasharray] duration-500"
+        :stroke-width="strokeWidth"
+        :stroke-dasharray="`${committedPercent} 100`"
       />
       <circle
         v-if="spentPercent > 0"
@@ -244,7 +311,16 @@ const showHeaderHeadline = computed(() => !!headlineRef.value && !isHeadlineVisi
     </svg>
   </DefineRing>
 
-  <DefineLine v-slot="{ line }">
+  <DefineAmount v-slot="{ label, amount }">
+    <div class="flex items-baseline justify-between gap-3">
+      <dt class="text-muted-foreground min-w-0">{{ label }}</dt>
+      <dd :class="cn('shrink-0 tabular-nums', amount < 0 && 'text-app-expense-color')">
+        {{ formatBaseCurrency(amount) }}
+      </dd>
+    </div>
+  </DefineAmount>
+
+  <DefineLine v-slot="{ row: { line, bills, remaining: lineRemaining } }">
     <div class="py-2">
       <span class="flex min-w-0 items-center justify-between gap-3">
         <span class="min-w-0 truncate text-sm font-semibold">{{ line.name }}</span>
@@ -253,18 +329,21 @@ const showHeaderHeadline = computed(() => !!headlineRef.value && !isHeadlineVisi
             cn(
               'shrink-0',
               availablePillClass({
-                amount: line.available,
-                underfunded: goalDisplays.get(line.lineId)?.kind === 'underfunded',
+                amount: lineRemaining,
+                underfunded: lineRemaining >= 0 && goalDisplays.get(line.lineId)?.kind === 'underfunded',
                 ahead: linePaceOf({ line }).state === 'ahead',
               }),
             )
           "
         >
-          {{ formatShortBaseCurrency({ amount: line.available }) }}
+          {{ formatShortBaseCurrency({ amount: lineRemaining }) }}
         </span>
       </span>
       <BudgetLineBars :line="line" :goal="goalDisplays.get(line.lineId)" :mode="rowBars" />
       <BudgetLineSpentText :line="line" class="mt-1 block truncate text-xs leading-4" />
+      <span v-if="bills > 0" class="text-muted-foreground block truncate text-xs leading-4 tabular-nums">
+        {{ $t('dashboard.widgets.budget.lineBills', { amount: formatShortBaseCurrency({ amount: bills }) }) }}
+      </span>
     </div>
   </DefineLine>
 
@@ -272,7 +351,7 @@ const showHeaderHeadline = computed(() => !!headlineRef.value && !isHeadlineVisi
     <template #title>{{ $t('dashboard.widgets.registry.budget.name') }}</template>
     <template #action>
       <span
-        v-if="view"
+        v-if="summary"
         :aria-hidden="!showHeaderHeadline"
         :class="
           cn(
@@ -367,7 +446,7 @@ const showHeaderHeadline = computed(() => !!headlineRef.value && !isHeadlineVisi
       </router-link>
     </div>
 
-    <BudgetSkeleton v-else-if="!view" />
+    <BudgetSkeleton v-else-if="!summary" />
 
     <ScrollArea
       v-else
@@ -378,39 +457,36 @@ const showHeaderHeadline = computed(() => !!headlineRef.value && !isHeadlineVisi
           !arrivedState.bottom && '[mask-image:linear-gradient(to_bottom,black_calc(100%-1.75rem),transparent)]',
         )
       "
-      viewport-class="px-2 md:overscroll-contain-if-scrollable"
+      viewport-class="@container/budget px-2 md:overscroll-contain-if-scrollable"
     >
-      <div ref="headlineRef" class="flex items-center gap-5 pb-3">
+      <div ref="headlineRef" class="flex items-center gap-4 pb-3 @xs/budget:gap-5">
         <div
-          class="relative size-28 shrink-0"
+          class="relative size-20 shrink-0 @xs/budget:size-28"
           role="img"
           :aria-label="$t('dashboard.widgets.budget.ringLabel', { percent: Math.round(spentPercent) })"
         >
           <Ring :stroke-width="HEADLINE_RING_STROKE" :show-tick="true" />
           <div class="absolute inset-0 flex flex-col items-center justify-center">
-            <span class="text-2xl leading-tight font-bold tabular-nums">{{ Math.round(spentPercent) }}%</span>
+            <span class="text-lg leading-tight font-bold tabular-nums @xs/budget:text-2xl"
+              >{{ Math.round(spentPercent) }}%</span
+            >
             <span class="text-muted-foreground text-xs">{{ $t('dashboard.widgets.budget.spent') }}</span>
           </div>
         </div>
         <div class="min-w-0">
+          <p v-if="summary.isSplit" class="text-sm font-medium">{{ $t('dashboard.widgets.budget.everyday') }}</p>
           <p
             :class="
               cn(
-                'text-3xl leading-tight font-bold tracking-tight tabular-nums',
+                'text-2xl leading-tight font-bold tracking-tight wrap-anywhere tabular-nums @xs/budget:text-3xl',
                 isOver && 'text-app-expense-color',
                 isAhead && 'text-warning-text',
               )
             "
           >
-            {{ formatBaseCurrency(Math.abs(available)) }}
+            {{ formatBaseCurrency(Math.abs(remaining)) }}
           </p>
-          <p class="text-muted-foreground text-sm tabular-nums">
-            {{
-              $t(isOver ? 'dashboard.widgets.budget.overOf' : 'dashboard.widgets.budget.leftOf', {
-                total: formatBaseCurrency(funded),
-              })
-            }}
-          </p>
+          <p class="text-muted-foreground text-sm">{{ headlineLabel }}</p>
           <p class="text-muted-foreground mt-0.5 text-xs">
             {{ periodLabel }} ·
             {{
@@ -422,8 +498,72 @@ const showHeaderHeadline = computed(() => !!headlineRef.value && !isHeadlineVisi
         </div>
       </div>
 
-      <div v-if="!isShort" class="divide-border/60 divide-y">
-        <Line v-for="line in lines" :key="line.lineId" :line="line" />
+      <dl class="grid gap-1 text-sm">
+        <Amount :label="$t('dashboard.widgets.budget.limit')" :amount="summary.everyday.limit" />
+        <Amount :label="$t('dashboard.widgets.budget.spending')" :amount="summary.everyday.spent" />
+        <Amount
+          v-if="areBillsKnown"
+          :label="$t('dashboard.widgets.budget.upcomingBills')"
+          :amount="summary.everyday.bills"
+        />
+      </dl>
+
+      <div v-if="!areBillsKnown" class="mt-2 flex items-center justify-between gap-3">
+        <p class="text-warning-text min-w-0 text-sm">{{ $t('dashboard.widgets.budget.billsUnavailable') }}</p>
+        <Button variant="outline" size="xs" class="shrink-0" @click="retry">{{ $t('common.actions.retry') }}</Button>
+      </div>
+      <p v-if="summary.outsideBills > 0" class="text-muted-foreground mt-2 text-sm">
+        {{ $t('dashboard.widgets.budget.outsideBills', { amount: formatBaseCurrency(summary.outsideBills) }) }}
+      </p>
+      <p v-if="summary.everyday.overCount > 0" class="text-app-expense-color mt-2 text-sm">
+        {{
+          $t('dashboard.widgets.budget.linesOver', { count: summary.everyday.overCount }, summary.everyday.overCount)
+        }}
+      </p>
+
+      <section v-if="summary.annual.length" class="mt-4">
+        <h4 class="text-sm font-medium">{{ $t('dashboard.widgets.budget.annual.title') }}</h4>
+        <div v-for="goal in summary.annual" :key="goal.line.lineId" class="py-2">
+          <div class="flex min-w-0 items-center justify-between gap-3">
+            <span class="min-w-0 truncate text-sm font-semibold">{{ goal.line.name }}</span>
+            <span :class="cn('shrink-0', availablePillClass({ amount: goal.remaining }))">
+              {{
+                $t('dashboard.widgets.budget.annual.available', {
+                  amount: formatShortBaseCurrency({ amount: goal.remaining }),
+                })
+              }}
+            </span>
+          </div>
+          <dl class="mt-1 grid gap-1 text-sm">
+            <Amount :label="$t('dashboard.widgets.budget.annual.target')" :amount="goal.target" />
+            <Amount v-if="goal.funded" :label="fundedLabel({ funded: goal.funded })" :amount="goal.funded.amount" />
+            <Amount :label="$t('dashboard.widgets.budget.annual.assigned')" :amount="goal.assigned" />
+            <Amount v-if="goal.bills > 0" :label="$t('dashboard.widgets.budget.upcomingBills')" :amount="goal.bills" />
+            <Amount
+              v-if="goal.annualRemaining"
+              :label="
+                $t('dashboard.widgets.budget.annual.remaining', {
+                  date: formatDay({ day: goal.annualRemaining.until }),
+                })
+              "
+              :amount="goal.annualRemaining.amount"
+            />
+          </dl>
+          <router-link
+            v-if="!goal.annualRemaining"
+            :class="buttonVariants({ variant: 'link', size: 'sm', class: 'px-0' })"
+            :to="{ name: ROUTES_NAMES.plannedTrackers }"
+          >
+            {{ $t('dashboard.widgets.budget.annual.viewTrackers') }}
+          </router-link>
+        </div>
+        <dl class="border-border/60 border-t pt-2 text-sm">
+          <Amount :label="$t('dashboard.widgets.budget.total')" :amount="summary.totalRemaining" />
+        </dl>
+      </section>
+
+      <div v-if="!isShort" class="divide-border/60 mt-2 divide-y">
+        <Line v-for="row in everydayRows" :key="row.line.lineId" :row="row" />
       </div>
     </ScrollArea>
   </WidgetWrapper>

@@ -349,6 +349,10 @@ vi.mock('@/api/stats', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/stats')>()),
   getCashFlow: vi.fn(),
 }));
+vi.mock('@/api/budget-plans', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/budget-plans')>()),
+  loadBudgetPlans: async () => [],
+}));
 vi.mock('@/api/transactions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/transactions')>()),
   loadTransactions: vi.fn(),
@@ -406,6 +410,8 @@ describe('Spending Pace category exclusions', () => {
           createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false }),
         ],
         stubs: {
+          teleport: true,
+          RouterLink: true,
           WidgetSettingsPopover: { template: '<div><slot /></div>' },
           ResponsiveDialog: { props: ['open'], template: '<div v-if="open"><slot /><slot name="footer" /></div>' },
           ScrollArea: { template: '<div><slot /></div>' },

@@ -15,6 +15,7 @@ import {
 } from '@/components/common/charts/chart-tooltip';
 import { PillTabs } from '@/components/lib/ui/pill-tabs';
 import { useNotificationCenter } from '@/components/notification-center';
+import { useChartTooltipPosition } from '@/composable/charts/use-chart-tooltip-position';
 import { usePayeeLookup } from '@/composable/data-queries/payees';
 import { useUserSettings } from '@/composable/data-queries/user-settings';
 import { useFormatCurrency } from '@/composable/formatters';
@@ -31,7 +32,7 @@ import { useElementSize } from '@vueuse/core';
 import { area, line, scaleLinear } from 'd3';
 import { addDays, format, subMonths } from 'date-fns';
 import { storeToRefs } from 'pinia';
-import { computed, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, reactive, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import EmptyState from '../components/empty-state.vue';
@@ -40,6 +41,7 @@ import SpendingPaceSkeleton from '../skeletons/spending-pace-skeleton.vue';
 import WidgetWrapper from '../components/widget-wrapper.vue';
 import { useDashboardWidgetSize } from '../dashboard-widget-context';
 import { useIncludePlannedConfig } from '../use-include-planned-config';
+import BudgetReference from './budget-reference.vue';
 import {
   COMPARISON_MONTHS,
   INCLUDE_PLANNED_DEFAULT,
@@ -65,7 +67,6 @@ const PLOT_TOP_PX = 4;
 const Y_TICK_COUNT = 3;
 const AXIS_DAYS = [1, 8, 15, 22, 29];
 const AXIS_TODAY_GAP_DAYS = 2;
-const TOOLTIP_OFFSET_PX = 10;
 const SPIKE_TOP_TRANSACTIONS = 3;
 const SPIKE_PAGE_SIZE = 1000;
 
@@ -339,10 +340,19 @@ const axisTicks = computed(() => {
 });
 
 const hoverIndex = ref<number | null>(null);
+const tooltipRef = useTemplateRef<HTMLDivElement>('tooltipRef');
+const tooltip = reactive({ x: 0, y: 0 });
+const { updateTooltipPosition } = useChartTooltipPosition({
+  containerRef: plotRef,
+  tooltipRef,
+  tooltip,
+  strategy: 'fixed',
+});
 const onPointer = (event: PointerEvent) => {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
   const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
   hoverIndex.value = Math.round(ratio * (payMonth.value.daysInMonth - 1));
+  void nextTick(() => updateTooltipPosition(event));
 };
 
 const spikeDate = computed<string | null>(() => {
@@ -467,10 +477,6 @@ const hover = computed(() => {
     spent: isPast ? pace.value.spentCumulative[day]! : null,
     forecast: isPast ? null : (cmp?.forecastCumulative[day] ?? null),
     comparison: cmp?.cumulative[day] ?? null,
-    style:
-      x > width.value / 2
-        ? { right: `${width.value - x + TOOLTIP_OFFSET_PX}px` }
-        : { left: `${x + TOOLTIP_OFFSET_PX}px` },
   };
 });
 
@@ -550,6 +556,7 @@ const isEmpty = computed(() => !hasHistory.value && pace.value.spent === 0);
           </div>
           <i18n-t
             v-if="comparison && hasForecast"
+            scope="global"
             keypath="dashboard.widgets.spendingPace.onTrackFor"
             tag="p"
             class="truncate text-sm"
@@ -565,7 +572,7 @@ const isEmpty = computed(() => !hasHistory.value && pace.value.spent === 0);
           </p>
           <p class="text-2xl font-bold tracking-tight tabular-nums">{{ formatBaseCurrency(pace.spent) }}</p>
           <div v-if="comparison" class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-            <i18n-t v-if="hasForecast" keypath="dashboard.widgets.spendingPace.onTrackFor" tag="span">
+            <i18n-t v-if="hasForecast" scope="global" keypath="dashboard.widgets.spendingPace.onTrackFor" tag="span">
               <template #amount>
                 <b class="font-semibold tabular-nums">~{{ formatWholeBaseCurrency(comparison.forecast) }}</b>
               </template>
@@ -591,6 +598,14 @@ const isEmpty = computed(() => !hasHistory.value && pace.value.spent === 0);
           </div>
         </dl>
       </div>
+
+      <BudgetReference
+        :pay-month-start="payMonth.start"
+        :spent="pace.spent"
+        :hidden-category-ids="hiddenCategoryIds"
+        :is-spent-fetching="isFetching"
+        :compact="isShort"
+      />
 
       <div :class="cn('flex flex-1 flex-col', isShort ? 'min-h-0' : 'min-h-32')">
         <div
@@ -667,51 +682,56 @@ const isEmpty = computed(() => !hasHistory.value && pace.value.spent === 0);
             />
           </svg>
 
-          <ChartTooltip
-            v-if="hover"
-            class="[&_.text-card-tooltip-muted]:text-card-tooltip-foreground pointer-events-none absolute top-0 z-10"
-            :style="hover.style"
-          >
-            <ChartTooltipHeader>
-              {{ hover.date
-              }}<template v-if="hover.isToday"> · {{ $t('dashboard.widgets.spendingPace.chart.today') }}</template>
-            </ChartTooltipHeader>
-            <ChartTooltipRow
-              v-if="hover.spent !== null"
-              :label="$t('dashboard.widgets.spendingPace.tooltip.spent')"
-              :value="formatWholeBaseCurrency(hover.spent)"
-            />
-            <ChartTooltipRow
-              v-else-if="hover.forecast !== null"
-              :label="$t('dashboard.widgets.spendingPace.tooltip.forecast')"
-              :value="`~${formatWholeBaseCurrency(hover.forecast)}`"
-            />
-            <ChartTooltipRow
-              v-if="hover.comparison !== null"
-              :label="comparisonName"
-              :value="formatWholeBaseCurrency(hover.comparison)"
-            />
-            <template v-if="spikeBreakdown">
-              <ChartTooltipDivider />
-              <ChartTooltipSection :label="spikeBreakdown.title" />
-              <template v-if="spikeBreakdown.rows">
+          <Teleport to="body">
+            <div
+              v-if="hover"
+              ref="tooltipRef"
+              class="pointer-events-none fixed z-50"
+              :style="{ left: `${tooltip.x}px`, top: `${tooltip.y}px` }"
+            >
+              <ChartTooltip class="[&_.text-card-tooltip-muted]:text-card-tooltip-foreground">
+                <ChartTooltipHeader>
+                  {{ hover.date
+                  }}<template v-if="hover.isToday"> · {{ $t('dashboard.widgets.spendingPace.chart.today') }}</template>
+                </ChartTooltipHeader>
                 <ChartTooltipRow
-                  v-for="row in spikeBreakdown.rows"
-                  :key="row.id"
-                  :label="row.label"
-                  :value="row.value"
-                  value-class="text-app-expense-color"
-                  class="max-w-64"
+                  v-if="hover.spent !== null"
+                  :label="$t('dashboard.widgets.spendingPace.tooltip.spent')"
+                  :value="formatWholeBaseCurrency(hover.spent)"
                 />
-              </template>
-              <template v-else>
-                <div v-for="i in 2" :key="i" class="flex justify-between gap-6 py-1.5">
-                  <div class="bg-card-tooltip-border h-3 w-28 animate-pulse rounded" />
-                  <div class="bg-card-tooltip-border h-3 w-10 animate-pulse rounded" />
-                </div>
-              </template>
-            </template>
-          </ChartTooltip>
+                <ChartTooltipRow
+                  v-else-if="hover.forecast !== null"
+                  :label="$t('dashboard.widgets.spendingPace.tooltip.forecast')"
+                  :value="`~${formatWholeBaseCurrency(hover.forecast)}`"
+                />
+                <ChartTooltipRow
+                  v-if="hover.comparison !== null"
+                  :label="comparisonName"
+                  :value="formatWholeBaseCurrency(hover.comparison)"
+                />
+                <template v-if="spikeBreakdown">
+                  <ChartTooltipDivider />
+                  <ChartTooltipSection :label="spikeBreakdown.title" />
+                  <template v-if="spikeBreakdown.rows">
+                    <ChartTooltipRow
+                      v-for="row in spikeBreakdown.rows"
+                      :key="row.id"
+                      :label="row.label"
+                      :value="row.value"
+                      value-class="text-app-expense-color"
+                      class="max-w-64"
+                    />
+                  </template>
+                  <template v-else>
+                    <div v-for="i in 2" :key="i" class="flex justify-between gap-6 py-1.5">
+                      <div class="bg-card-tooltip-border h-3 w-28 animate-pulse rounded" />
+                      <div class="bg-card-tooltip-border h-3 w-10 animate-pulse rounded" />
+                    </div>
+                  </template>
+                </template>
+              </ChartTooltip>
+            </div>
+          </Teleport>
         </div>
 
         <div v-if="!isShort" class="text-muted-foreground relative h-3.5 text-[10px]">

@@ -16,7 +16,6 @@ import {
   AVERAGE_LINE_SHADOW_COLOR,
   AVERAGE_LINE_SHADOW_WIDTH,
 } from '@/composable/charts/render-average-line';
-import { maskAmountText } from '@/js/helpers/formatters';
 import { cn } from '@/lib/utils';
 import { ROUTES_NAMES } from '@/routes/constants';
 import IncludeScheduledMenuItems from '@/components/widgets/components/include-scheduled-menu-items.vue';
@@ -27,9 +26,11 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import EmptyState from '../components/empty-state.vue';
+import ErrorState from '../components/error-state.vue';
 import CashFlowSkeleton from '../skeletons/cash-flow-skeleton.vue';
 import WidgetWrapper from '../components/widget-wrapper.vue';
 import { buildSavingsRateLine, computeSavingsRate } from './helpers';
+import ProjectedCashFlow from './projected-cash-flow.vue';
 import { useDashboardWidgetSize } from '../dashboard-widget-context';
 import { useCashFlowData } from './use-cash-flow-data';
 
@@ -42,7 +43,8 @@ const props = defineProps<{
 const { formatBaseCurrency } = useFormatCurrency();
 
 const { widgetConfigRef, excludedCategoryIds, persistExcludedCategories } = useCategoryExclusionsConfig();
-const { includePlanned, includeRecurring } = useScheduledConfig();
+// Scheduled money feeds the projection only, which would miss the upcoming bills without recurring payments.
+const { includePlanned, includeRecurring } = useScheduledConfig({ recurringDefault: true });
 
 const { t } = useI18n();
 const { isShort } = useDashboardWidgetSize();
@@ -64,8 +66,14 @@ const {
   hasPrevData,
   isFetching,
   isInitialLoading,
+  isPostedError,
   isCurrentEmpty,
   isEmpty,
+  canProject,
+  upcoming,
+  isUpcomingError,
+  retryUpcoming,
+  estimateRange,
 } = useCashFlowData({
   selectedPeriod: () => props.selectedPeriod,
   excludedCategoryIds,
@@ -213,7 +221,12 @@ const savingsLineLabel = computed(() => {
         test-id-prefix="cf"
         @save="persistExcludedCategories"
       >
-        <IncludeScheduledMenuItems test-id-prefix="cf" />
+        <IncludeScheduledMenuItems
+          test-id-prefix="cf"
+          recurring-default
+          :planned-tooltip="$t('dashboard.widgets.cashFlow.plannedTooltip')"
+          :recurring-tooltip="$t('dashboard.widgets.cashFlow.recurringTooltip')"
+        />
         <div class="flex items-center justify-between gap-2 rounded-md px-2 py-2">
           <span class="text-sm font-medium">{{ $t('dashboard.widgets.cashFlow.savingsRateLine') }}</span>
           <Switch
@@ -230,6 +243,8 @@ const savingsLineLabel = computed(() => {
       <CashFlowSkeleton />
     </template>
 
+    <ErrorState v-else-if="isPostedError" :message="$t('errors.api.unexpectedError')" @retry="retryUpcoming" />
+
     <template v-else-if="isEmpty && !isFetching">
       <EmptyState>
         <WalletIcon class="size-32" />
@@ -237,24 +252,37 @@ const savingsLineLabel = computed(() => {
     </template>
 
     <template v-else>
-      <div class="flex h-full flex-col gap-3">
-        <!-- Header: net flow amount + period -->
-        <div :class="cn(!isShort && 'mb-4')">
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <p
-                class="text-2xl font-bold tracking-tight"
-                :class="isPositiveFlow ? 'text-app-income-color' : 'text-app-expense-color'"
-              >
-                {{ maskAmountText({ text: `${isPositiveFlow ? '+' : ''}${formatBaseCurrency(animatedNetFlow)}` }) }}
+      <div class="@container/cash-flow flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+        <!-- Header: posted net, with the projected net beside it until the period ends -->
+        <div :class="cn('grid gap-3', canProject ? '@min-[13rem]/cash-flow:grid-cols-2' : !isShort && 'mb-4')">
+          <div :class="cn('flex min-w-0 gap-2', canProject ? 'flex-col' : 'items-start justify-between')">
+            <div class="min-w-0 flex-1">
+              <p v-if="canProject" class="text-muted-foreground mb-0.5 text-xs font-medium">
+                {{ $t('dashboard.widgets.cashFlow.posted') }}
               </p>
+              <FitAmount
+                :value="animatedNetFlow"
+                :target="netFlow"
+                signed
+                :class="
+                  cn(
+                    'font-bold tracking-tight',
+                    canProject && isShort ? 'text-xl' : 'text-2xl',
+                    isPositiveFlow ? 'text-app-income-color' : 'text-app-expense-color',
+                  )
+                "
+                data-testid="cf-posted-net"
+              />
               <p class="text-muted-foreground mt-0.5 text-xs font-medium tracking-tight uppercase">
                 {{ periodLabel }}
               </p>
             </div>
 
             <!-- Comparison badge -->
-            <div v-if="hasPrevData" class="flex flex-col items-end gap-0.5">
+            <div
+              v-if="hasPrevData"
+              :class="cn('flex gap-0.5', canProject ? 'flex-wrap items-center gap-x-1.5' : 'flex-col items-end')"
+            >
               <span
                 v-if="isCurrentEmpty"
                 class="bg-muted text-muted-foreground inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold"
@@ -279,11 +307,22 @@ const savingsLineLabel = computed(() => {
               </span>
             </div>
           </div>
+
+          <ProjectedCashFlow
+            v-if="canProject"
+            :period="selectedPeriod"
+            :posted="currentTotals"
+            :upcoming="upcoming"
+            :has-error="isUpcomingError"
+            :estimate-range="estimateRange"
+            :excluded-category-ids="excludedCategoryIds"
+            @retry="retryUpcoming"
+          />
         </div>
 
         <!-- Flow bar visualization -->
         <div>
-          <div class="bg-muted flex h-3 w-full overflow-hidden rounded-full">
+          <div class="bg-muted flex h-3 w-full shrink-0 overflow-hidden rounded-full">
             <template v-if="flowBarTotal > 0">
               <div
                 class="bg-app-income-color transition-all duration-500 ease-out"
@@ -299,7 +338,7 @@ const savingsLineLabel = computed(() => {
         </div>
 
         <!-- Stats grid -->
-        <div v-if="isShort" class="grid grid-cols-3 gap-3">
+        <div v-if="isShort || canProject" class="grid grid-cols-3 gap-3">
           <div class="min-w-0">
             <div class="text-muted-foreground truncate text-xs font-medium uppercase">
               {{ $t('dashboard.widgets.cashFlow.income') }}

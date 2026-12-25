@@ -114,7 +114,6 @@
       "expensesStructure": {
         "title": "Expenses structure",
         "incomeTitle": "Income structure",
-        "today": "Today",
         "vsPreviousPeriod": "vs previous period",
         "viewButton": "View",
         "back": "Back",
@@ -123,7 +122,9 @@
           "expenses": "Expenses",
           "income": "Income"
         },
-        "seeTransactions": "See transactions"
+        "seeTransactions": "See transactions",
+        "monthToDateComparison": "{current} vs {previous}",
+        "includesScheduled": "Includes scheduled transactions"
       },
       "latestTransactions": {
         "title": "Latest transactions",
@@ -180,7 +181,31 @@
         "viewDetails": "View details",
         "savingsRateLine": "Show savings rate line",
         "savingsRate": "Savings rate",
-        "noIncome": "no income"
+        "noIncome": "no income",
+        "plannedTooltip": "Count pending planned transactions in the projected net. The recorded net doesn't change.",
+        "recurringTooltip": "Count upcoming recurring payments, from today to the end of the period, in the projected net. The recorded net doesn't change.",
+        "posted": "Recorded",
+        "postedNet": "Recorded net",
+        "projected": "Projected",
+        "upcomingIncome": "Upcoming income",
+        "upcomingBills": "Upcoming expenses",
+        "upcomingSummary": "Upcoming: {income} in, {bills} out",
+        "noUpcomingIncome": "No upcoming income included",
+        "includesWhatIf": "Includes {amount} extra expected income",
+        "recurringOff": "Recurring payments are off and not counted.",
+        "recurringInclude": "Include",
+        "projectionError": "Couldn't load the projection.",
+        "projectionRetry": "Try again",
+        "whatIfPay": "Extra expected income",
+        "whatIfClear": "Remove extra expected income",
+        "whatIfLabel": "Total income still expected",
+        "whatIfPlaceholder": "Enter an amount",
+        "whatIfApply": "Apply",
+        "whatIfHint": "Include scheduled income in this total. Only the extra counts. This preview shrinks as income arrives and isn't saved.",
+        "estimateUse": "Use {amount}",
+        "estimateSource": "Income recorded from {from} to {to}",
+        "setUpIncome": "Set up recurring income",
+        "setUpIncomeHint": "Add your pay as a recurring payment so the projection can include it."
       },
       "netWorth": {
         "title": "Net worth",
@@ -299,6 +324,13 @@
             "label": "Compare with"
           },
           "saved": "Setting updated"
+        },
+        "budget": {
+          "left": "{amount} left of {total} before bills",
+          "over": "{amount} over {total} before bills",
+          "byToday": "Budget pace: {amount} by today",
+          "notComparable": "This spending can't be compared with your budget.",
+          "view": "View budget"
         }
       },
       "plannedOverview": {
@@ -343,8 +375,6 @@
       "budget": {
         "spent": "spent",
         "ringLabel": "{percent}% of the budget is spent",
-        "leftOf": "left of {total}",
-        "overOf": "over the {total} budget",
         "headerLeft": "{amount} left",
         "headerOver": "{amount} over",
         "daysLeft": "{count} day left | {count} days left",
@@ -353,6 +383,29 @@
         "create": "Set up a budget",
         "sort": {
           "overspent": "Most overspent first"
+        },
+        "everyday": "Everyday",
+        "leftAfterBills": "left after upcoming bills",
+        "overAfterBills": "over after upcoming bills",
+        "leftBeforeBills": "left before upcoming bills",
+        "overBeforeBills": "over before upcoming bills",
+        "limit": "Limit",
+        "spending": "Spent",
+        "upcomingBills": "Upcoming bills",
+        "lineBills": "Upcoming bills: {amount}",
+        "billsUnavailable": "Couldn't load upcoming bills, so they aren't subtracted.",
+        "outsideBills": "Not counted: {amount} in upcoming bills outside your budget lines.",
+        "linesOver": "{count} line over budget | {count} lines over budget",
+        "total": "Total with annual goals",
+        "annual": {
+          "title": "Annual goals",
+          "available": "{amount} available",
+          "target": "Annual target",
+          "funded": "Funded so far",
+          "fundedSince": "Funded since {date}",
+          "assigned": "Assigned this period",
+          "remaining": "Left through {date} once fully funded",
+          "viewTrackers": "View trackers"
         }
       },
       "trackers": {

@@ -386,6 +386,143 @@ describe('GET /budget-plans/:planId/periods/:periodId/scheduled', () => {
     ]);
   });
 
+  it('adds up unpaid outflows per line from the start of the period and leaves the list from today on', async () => {
+    await helpers.atBudgetMonthsAgo({
+      monthsAgo: 1,
+      fn: async () => {
+        const { planId, account, food, other, line, past, current, next } = await setup();
+        const outside = await helpers.createAccount({ raw: true });
+        const day = ({ offset }: { offset: number }) => plusDays({ date: current.startDate, days: offset });
+        const scheduled = ({ periodId }: { periodId: string }) =>
+          helpers.getBudgetPlanScheduled({ planId, periodId, raw: true });
+        const plan = async ({
+          date,
+          ...payload
+        }: { date: string } & Partial<Parameters<typeof helpers.createPlannedTransaction>[0]['payload']>) => {
+          const [tx] = await helpers.createPlannedTransaction({
+            payload: { accountId: account.id, categoryId: food.id, ...payload, time: `${date}T12:00:00.000Z` },
+            raw: true,
+          });
+          return tx;
+        };
+
+        expect((await scheduled({ periodId: current.id })).outflowsByLine).toEqual([]);
+
+        const monthly = { frequency: SUBSCRIPTION_FREQUENCIES.monthly, accountId: account.id, categoryId: food.id };
+        const dueOn = ({ offset }: { offset: number }) => ({ startDate: day({ offset }), dueDate: day({ offset }) });
+        const [rent] = await Promise.all([
+          subscription({ ...monthly, name: 'Rent', ...dueOn({ offset: 9 }), expectedAmount: 100 }),
+          subscription({ ...monthly, name: 'Gym', ...dueOn({ offset: 24 }), expectedAmount: 20 }),
+        ]);
+        const overdueRent = await plan({ date: day({ offset: 9 }), amount: 90 });
+        await helpers.linkTransactionsToSubscription({ id: rent.id, transactionIds: [overdueRent.id], raw: true });
+        await plan({ date: current.startDate, amount: 15, categoryId: other.id });
+        await plan({ date: day({ offset: 19 }), amount: 30 });
+        await plan({ date: day({ offset: 20 }), amount: 500, transactionType: TRANSACTION_TYPES.income });
+        await plan({ date: day({ offset: 4 }), amount: 40, excludeFromStats: true });
+        await plan({ date: day({ offset: 4 }), amount: 50, accountId: outside.id });
+        await plan({ date: day({ offset: -1 }), amount: 7 });
+
+        const result = await scheduled({ periodId: current.id });
+
+        // The linked plan (90) stands in for the overdue rent (100), next to 30 planned and 20 recurring.
+        expect(result.outflowsByLine).toHaveLength(2);
+        expect(result.outflowsByLine).toEqual(
+          expect.arrayContaining([
+            { lineId: line.id, amount: -140 },
+            { lineId: null, amount: -15 },
+          ]),
+        );
+
+        expect(result.items.map(({ source, date, amount }) => ({ source, date, amount }))).toEqual([
+          { source: 'subscription', date: day({ offset: 14 }), amount: -100 },
+          { source: 'planned', date: day({ offset: 19 }), amount: -30 },
+          { source: 'planned', date: day({ offset: 20 }), amount: 500 },
+          { source: 'subscription', date: day({ offset: 24 }), amount: -20 },
+        ]);
+        expect(result.outflows).toEqual({ total: -150, count: 3 });
+        expect(result.inflows).toEqual({ total: 500, count: 1 });
+        expect(result.nextDate).toBe(day({ offset: 14 }));
+
+        expect((await scheduled({ periodId: next.id })).outflowsByLine).toEqual([{ lineId: line.id, amount: -120 }]);
+        expect((await scheduled({ periodId: past.id })).outflowsByLine).toBeUndefined();
+      },
+    });
+  });
+
+  it('attributes the splits and remainder of planned outflows to lines as activity does once they are paid', async () => {
+    await helpers.seedUsdExchangeRates({
+      date: startOfDay(new Date()),
+      ratesPerUsd: { AED: helpers.AED_PER_USD, INR: helpers.INR_PER_USD_AFTER },
+    });
+    await helpers.addUserCurrencies({ currencyCodes: ['INR'] });
+    const { planId, account, food, other, line, current } = await setup();
+    const home = await helpers.addCustomCategory({ name: 'Home', color: '#333333', raw: true });
+    const homeLine = await helpers.createBudgetPlanLine({
+      planId,
+      payload: { name: 'Home', categoryIds: [home.id], activeFrom: current.startDate },
+      raw: true,
+    });
+    const foreign = await helpers.createAccount({
+      payload: helpers.buildAccountPayload({ currencyCode: 'INR' }),
+      raw: true,
+    });
+    await helpers.setBudgetPlanAccounts({ planId, accountIds: [account.id, foreign.id], raw: true });
+
+    const time = `${toUtcDateString(new Date())}T12:00:00.000Z`;
+    const payloads = [
+      // 3.12 AED: 1.03 to Home, 0.62 uncovered, 1.47 left on Food.
+      {
+        accountId: foreign.id,
+        amount: 100,
+        splits: [
+          { categoryId: home.id, amount: 33 },
+          { categoryId: other.id, amount: 20 },
+        ],
+      },
+      // 3.12 AED, but the splits round to 1.38 + 1.75, so nothing is left on Food.
+      {
+        accountId: foreign.id,
+        amount: 100,
+        splits: [
+          { categoryId: home.id, amount: 44 },
+          { categoryId: other.id, amount: 56 },
+        ],
+      },
+      { accountId: account.id, amount: 0.3, splits: [{ categoryId: home.id, amount: 0.1 }] },
+    ].map((payload) => ({ ...payload, categoryId: food.id, time }));
+    for (const payload of payloads) await helpers.createPlannedTransaction({ payload, raw: true });
+
+    const result = await helpers.getBudgetPlanScheduled({ planId, periodId: current.id, raw: true });
+
+    expect(result.outflowsByLine).toHaveLength(3);
+    expect(result.outflowsByLine).toEqual(
+      expect.arrayContaining([
+        { lineId: line.id, amount: -1.67 },
+        { lineId: homeLine.id, amount: -2.51 },
+        { lineId: null, amount: -2.37 },
+      ]),
+    );
+    expect(result.items.map(({ amount, lineId }) => ({ amount, lineId }))).toEqual(
+      expect.arrayContaining([
+        { amount: -3.12, lineId: line.id },
+        { amount: -0.3, lineId: line.id },
+      ]),
+    );
+    expect(result.outflows.count).toBe(3);
+
+    for (const payload of payloads) {
+      await helpers.createTransaction({ payload: helpers.buildTransactionPayload(payload), raw: true });
+    }
+    const view = await helpers.getBudgetPlanPeriodView({ planId, periodId: current.id, raw: true });
+    const activity = [
+      ...view.lines.map(({ lineId, activity: amount }) => ({ lineId, amount })),
+      ...view.unbudgeted.map(({ activity: amount }) => ({ lineId: null, amount })),
+    ];
+    expect(activity).toHaveLength(3);
+    expect(activity).toEqual(expect.arrayContaining(result.outflowsByLine!));
+  });
+
   it('404s on an unknown plan or a period outside the plan', async () => {
     const { planId, current } = await setup();
 

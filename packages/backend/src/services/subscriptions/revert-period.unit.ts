@@ -23,6 +23,7 @@ jest.mock('@services/transactions/delete-transaction', () => ({
   __esModule: true,
   deleteTransaction: jest.fn(),
 }));
+jest.mock('./unlink-transactions', () => ({ unlinkTransactionsFromSubscription: jest.fn() }));
 jest.mock('./helpers', () => ({
   __esModule: true,
   findSubscriptionOrThrow: jest.fn(),
@@ -40,6 +41,7 @@ import { deleteTransaction } from '@services/transactions/delete-transaction';
 
 import { findSubscriptionOrThrow } from './helpers';
 import { revertPeriod } from './revert-period';
+import { unlinkTransactionsFromSubscription } from './unlink-transactions';
 
 const USER_ID = 42;
 const SUBSCRIPTION_ID = '11111111-1111-4111-8111-111111111111';
@@ -171,6 +173,11 @@ describe('revertPeriod', () => {
 
       expect(assertCanDeleteTransaction).not.toHaveBeenCalled();
       expect(removeTransaction).not.toHaveBeenCalled();
+      expect(unlinkTransactionsFromSubscription).toHaveBeenCalledWith({
+        userId: USER_ID,
+        subscriptionId: SUBSCRIPTION_ID,
+        transactionIds: [TX_ID],
+      });
       expect(period.update).toHaveBeenCalledWith(expect.objectContaining({ transactionId: null }));
     });
 
@@ -220,6 +227,11 @@ describe('revertPeriod', () => {
 
       expect(assertCanDeleteTransaction).not.toHaveBeenCalled();
       expect(removeTransaction).not.toHaveBeenCalled();
+      expect(unlinkTransactionsFromSubscription).toHaveBeenCalledWith({
+        userId: USER_ID,
+        subscriptionId: SUBSCRIPTION_ID,
+        transactionIds: [TX_ID],
+      });
       expect(period.update).toHaveBeenCalledWith(expect.objectContaining({ transactionId: null }));
     });
 

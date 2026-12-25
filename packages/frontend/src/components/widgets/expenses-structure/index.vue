@@ -102,8 +102,14 @@
             {{ formatBaseCurrency(animatedTotal) }}
           </template>
         </div>
-        <div class="text-muted-foreground mt-1 text-xs font-medium tracking-tight uppercase">
+        <div
+          class="text-muted-foreground mt-1 text-xs font-medium tracking-tight uppercase"
+          data-testid="es-period-label"
+        >
           {{ periodLabel }}
+        </div>
+        <div v-if="includesScheduled" class="text-muted-foreground mt-0.5 text-xs" data-testid="es-includes-scheduled">
+          {{ $t('dashboard.widgets.expensesStructure.includesScheduled') }}
         </div>
       </div>
 
@@ -113,20 +119,28 @@
           <div class="bg-muted h-6 w-16 animate-pulse rounded-full" />
         </template>
         <template v-else>
-          <span
-            v-if="periodDiff !== null"
-            class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold"
-            :class="{
-              'bg-destructive-text/15 text-destructive-text': periodDiff !== 0 && !isGoodDiff,
-              'bg-success-text/15 text-success-text': periodDiff !== 0 && isGoodDiff,
-              'bg-muted text-muted-foreground': periodDiff === 0,
-            }"
-          >
-            {{ periodDiff > 0 ? '+' : '' }}{{ periodDiff }}%
-          </span>
+          <div v-if="periodDiff !== null" class="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+            <span v-if="toDateAmount !== null" class="text-sm font-semibold" data-testid="es-to-date-amount">
+              {{ formatBaseCurrency(toDateAmount) }}
+            </span>
+            <span
+              class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold"
+              :class="{
+                'bg-destructive-text/15 text-destructive-text': periodDiff !== 0 && !isGoodDiff,
+                'bg-success-text/15 text-success-text': periodDiff !== 0 && isGoodDiff,
+                'bg-muted text-muted-foreground': periodDiff === 0,
+              }"
+            >
+              {{ periodDiff > 0 ? '+' : '' }}{{ periodDiff }}%
+            </span>
+          </div>
         </template>
-        <div v-if="periodDiff !== null" class="text-muted-foreground text-xs tracking-tight">
-          {{ $t('dashboard.widgets.expensesStructure.vsPreviousPeriod') }}
+        <div
+          v-if="periodDiff !== null"
+          class="text-muted-foreground text-right text-xs"
+          data-testid="es-comparison-label"
+        >
+          {{ comparisonLabel }}
         </div>
       </div>
     </div>
@@ -239,9 +253,12 @@ const goUp = () => {
 const {
   hasExcludedStats,
   periodLabel,
+  includesScheduled,
   isWidgetDataFetching,
   animatedTotal,
   periodDiff,
+  toDateAmount,
+  comparisonLabel,
   showError,
   refetch,
   chartData,

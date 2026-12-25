@@ -8,7 +8,7 @@
       v-if="!hasNoAccounts"
       :class="
         cn([
-          'bg-background/95 supports-backdrop-filter:bg-background/80 order-last -mx-6 mt-auto border-t py-2 backdrop-blur',
+          'bg-background/95 supports-backdrop-filter:bg-background/80 order-last -mx-4 mt-auto border-t py-2 backdrop-blur',
           'z-(--z-navbar)',
           'max-md:right-0 max-md:left-0',
           'sticky max-md:-bottom-px max-md:-mb-8 md:top-(--header-height)',

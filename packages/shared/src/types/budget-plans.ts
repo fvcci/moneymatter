@@ -339,6 +339,12 @@ export interface BudgetPlanScheduled {
   outflows: { total: number; count: number };
   inflows: { total: number; count: number };
   nextDate: string | null;
+  /**
+   * Unpaid outflows of the whole period per line, signed like `outflows`; `lineId` is `null` for what no line covers.
+   * Unlike `items`, counts pending planned transactions dated before today and gives each split to its own line.
+   * Absent for a past period.
+   */
+  outflowsByLine?: { lineId: string | null; amount: number }[];
 }
 
 /** GET /budget-plans/:planId/periods/:periodId/lines/:lineId/transactions */

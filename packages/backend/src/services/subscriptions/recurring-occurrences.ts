@@ -19,8 +19,9 @@ import { findTransactions } from '@models/transactions-query';
 import { addUtcDays, utcInstant } from '@services/budget-plans/date-ranges';
 import { calculateRefAmount } from '@services/calculate-ref-amount.service';
 import { subDays } from 'date-fns';
-import { Op } from 'sequelize';
+import { literal, Op } from 'sequelize';
 
+import { OPEN_STATUSES } from './ensure-next-period';
 import { paymentDatesInRange, scheduleInclude } from './get-upcoming-payments';
 import { matchToleranceDays, pickNearestOpenPeriod } from './period-match-window';
 
@@ -54,6 +55,33 @@ const consumedPeriodCounts = async ({ subscriptions }: { subscriptions: Subscrip
     group: ['subscriptionId'],
   });
   return new Map(rows.map((row) => [row.subscriptionId as string, Number(row.count)]));
+};
+
+/**
+ * Open periods and the latest period of any status, per scheduled subscription, oldest first.
+ * Undoing an earlier payment leaves it open next to later paid, skipped and open periods.
+ */
+const openAndLatestPeriods = async ({ subscriptions }: { subscriptions: Subscriptions[] }) => {
+  const scheduled = subscriptions.filter((sub) => sub.periods?.length).map((sub) => sub.id);
+  if (!scheduled.length) return new Map<string, SubscriptionPeriods[]>();
+  const periods = await SubscriptionPeriods.findAll({
+    attributes: ['subscriptionId', 'dueDate', 'nominalDueDate', 'status'],
+    where: {
+      subscriptionId: { [Op.in]: scheduled },
+      [Op.or]: [
+        { status: { [Op.in]: OPEN_STATUSES } },
+        {
+          dueDate: {
+            [Op.eq]: literal(
+              '(SELECT MAX(latest."dueDate") FROM "SubscriptionPeriods" latest WHERE latest."subscriptionId" = "SubscriptionPeriods"."subscriptionId")',
+            ),
+          },
+        },
+      ],
+    },
+    order: [['dueDate', 'ASC']],
+  });
+  return Map.groupBy(periods, (period) => period.subscriptionId as string);
 };
 
 /** Local days of the given pending planned rows, per subscription they are linked to. */
@@ -98,29 +126,130 @@ const linkedPlannedDays = async ({
   return daysBySubscription;
 };
 
+const isOpen = (period: SubscriptionPeriods) => OPEN_STATUSES.some((status) => status === period.status);
+
 /**
- * Unpaid occurrences of one subscription from today on, as `{ day, dueDate }`: an overdue
- * next payment lands on today but keeps its due date for matching against planned rows.
+ * The schedule's due dates before `until`, from the next payment on, up to its occurrence cap.
+ * Like `ensureNextPeriodExists`, the schedule goes on from the latest period, so a date paid or
+ * skipped after a reopened one doesn't come back.
  */
-const unpaidOccurrences = ({
+const openDueDates = ({
   subscription,
-  today,
+  periods,
   until,
   consumed,
 }: {
   subscription: Subscriptions;
-  today: string;
+  /** From `openAndLatestPeriods`; empty without an open period. */
+  periods: SubscriptionPeriods[];
   until: string;
   consumed: number;
 }) => {
-  const dates = paymentDatesInRange({ subscription, from: EARLIEST_DAY, until });
-  const capped =
-    subscription.maxOccurrences === null ? dates : dates.slice(0, Math.max(0, subscription.maxOccurrences - consumed));
+  const { endDate } = subscription;
+  const latest = periods.at(-1);
+  let dates: string[];
+  if (!latest || periods.length === 1) {
+    dates = paymentDatesInRange({ subscription, from: EARLIEST_DAY, until });
+  } else {
+    const fromLatest = paymentDatesInRange({
+      subscription: { ...(subscription.toJSON() as Subscriptions), periods: [latest] },
+      from: EARLIEST_DAY,
+      until,
+    });
+    dates = [
+      ...periods
+        .filter((period) => period !== latest && isOpen(period))
+        .map(({ dueDate }) => dueDate)
+        .filter((dueDate) => dueDate < until && (!endDate || dueDate <= endDate)),
+      ...(isOpen(latest) ? fromLatest : fromLatest.slice(1)),
+    ];
+  }
+  return subscription.maxOccurrences === null
+    ? dates
+    : dates.slice(0, Math.max(0, subscription.maxOccurrences - consumed));
+};
 
-  // The schedule steps from the next payment, so only the first date can be overdue.
-  return capped.flatMap((date, index) => {
-    if (date >= today) return [{ day: date, dueDate: date }];
-    if (index === 0) return [{ day: today, dueDate: date }];
+/**
+ * Due dates, per subscription, that a linked real payment already covers. Linking by hand leaves
+ * the period open, so each payment that settled no period covers its nearest due date within
+ * tolerance of its local day. Paid and skipped periods compete for it too: a payment nearest to
+ * one covers nothing here.
+ */
+const dueDatesCoveredByPayments = async ({
+  schedules,
+  timezone,
+}: {
+  schedules: { subscription: Subscriptions; dueDates: string[] }[];
+  timezone: string;
+}) => {
+  const candidates = schedules.flatMap(({ subscription, dueDates }) => {
+    const first = dueDates[0];
+    // With no open period, the first date is already estimated from these payments.
+    if (!first || !subscription.periods?.length) return [];
+    const tolerance = matchToleranceDays(subscription);
+    const from = addUtcDays({ date: first, days: -tolerance });
+    const payments = subscription.transactions
+      .map(({ id, time }) => ({ id, day: toZonedDateString({ date: time, timezone }) }))
+      .filter(({ day }) => day >= from);
+    if (!payments.length) return [];
+    return [{ subscription, dueDates, payments, neighborsFrom: addUtcDays({ date: from, days: -tolerance }) }];
+  });
+  if (!candidates.length) return new Map<string, Set<string>>();
+
+  const periods = await SubscriptionPeriods.findAll({
+    attributes: ['subscriptionId', 'dueDate', 'transactionId'],
+    where: {
+      [Op.or]: candidates.map(({ subscription, payments, neighborsFrom }) => ({
+        subscriptionId: subscription.id,
+        [Op.or]: [
+          { dueDate: { [Op.gte]: neighborsFrom } },
+          { transactionId: { [Op.in]: payments.map((payment) => payment.id) } },
+        ],
+      })),
+    },
+  });
+  const periodsById = Map.groupBy(periods, (period) => period.subscriptionId);
+
+  return new Map(
+    candidates.map(({ subscription, dueDates, payments }) => {
+      const stored = periodsById.get(subscription.id) ?? [];
+      const settledIds = new Set(stored.map((period) => period.transactionId));
+      const nearby = [...stored.map(({ dueDate }) => ({ dueDate })), ...dueDates.map((dueDate) => ({ dueDate }))];
+      const covered = payments.flatMap((payment) => {
+        if (settledIds.has(payment.id)) return [];
+        const nearest = pickNearestOpenPeriod({
+          periods: nearby,
+          transactionTime: utcInstant({ date: payment.day }),
+          frequency: subscription.frequency,
+          intervalUnit: subscription.intervalUnit,
+          intervalCount: subscription.intervalCount,
+        });
+        return nearest ? [nearest.dueDate] : [];
+      });
+      return [subscription.id, new Set(covered)] as const;
+    }),
+  );
+};
+
+/**
+ * Occurrences from today on, as `{ day, dueDate }`: an overdue next payment lands on today but
+ * keeps its due date for matching against planned rows. Covered due dates stay in, because a
+ * planned row nearest to one must not move on to the next occurrence.
+ */
+const occurrencesFromToday = ({
+  dueDates,
+  covered,
+  today,
+}: {
+  dueDates: string[];
+  covered: ReadonlySet<string>;
+  today: string;
+}) => {
+  const next = dueDates.find((dueDate) => !covered.has(dueDate));
+  return dueDates.flatMap((dueDate) => {
+    if (dueDate >= today) return [{ day: dueDate, dueDate }];
+    // Only the first payment still owed lands on today; a later one before today is left out.
+    if (dueDate === next || covered.has(dueDate)) return [{ day: today, dueDate }];
     return [];
   });
 };
@@ -155,7 +284,8 @@ const withoutPlanned = <T extends { dueDate: string }>({
 /**
  * Projected payments of the user's active subscriptions with an expected amount, on days in
  * `[from, to]` (inclusive) from today on. Nothing before today: an overdue open period counts
- * once, on today. An occurrence that one of `coveringPlannedIds` is linked to is dropped.
+ * once, on today. An occurrence is dropped when a linked real payment covers it, or when one of
+ * `coveringPlannedIds` is linked to it.
  */
 export const getRecurringOccurrences = async ({
   userId,
@@ -180,32 +310,45 @@ export const getRecurringOccurrences = async ({
   });
   if (!subscriptions.length) return [];
 
-  const [consumedById, plannedDaysById] = await Promise.all([
+  const [consumedById, periodsById, plannedDaysById] = await Promise.all([
     consumedPeriodCounts({ subscriptions }),
+    openAndLatestPeriods({ subscriptions }),
     coveringPlannedIds.length
       ? linkedPlannedDays({ userId, subscriptions, plannedIds: coveringPlannedIds, timezone })
       : new Map<string, string[]>(),
   ]);
 
-  return subscriptions
-    .flatMap((subscription) => {
+  const schedules = subscriptions.map((subscription) => ({
+    subscription,
+    dueDates: openDueDates({
+      subscription,
+      periods: periodsById.get(subscription.id) ?? [],
+      // A payment that covers a date by `to` can be a tolerance past it, and nearer to a date one more tolerance on.
+      until: addUtcDays({ date: to, days: 1 + 2 * matchToleranceDays(subscription) }),
+      consumed: consumedById.get(subscription.id) ?? 0,
+    }),
+  }));
+  const coveredById = await dueDatesCoveredByPayments({ schedules, timezone });
+
+  return schedules
+    .flatMap(({ subscription, dueDates }) => {
       const { expectedAmount, expectedCurrencyCode } = subscription;
       if (expectedAmount === null || expectedCurrencyCode === null) return [];
       // A planned row near `to` may cover an occurrence just past it, so look that far ahead.
       const until = addUtcDays({ date: to, days: 1 + matchToleranceDays(subscription) });
+      const covered = coveredById.get(subscription.id) ?? new Set<string>();
       const occurrences = withoutPlanned({
-        occurrences: unpaidOccurrences({
-          subscription,
+        occurrences: occurrencesFromToday({
+          dueDates: dueDates.filter((dueDate) => dueDate < until),
+          covered,
           today,
-          until,
-          consumed: consumedById.get(subscription.id) ?? 0,
         }),
         plannedDays: plannedDaysById.get(subscription.id) ?? [],
         subscription,
       });
 
       return occurrences
-        .filter(({ day }) => day >= start && day <= to)
+        .filter(({ day, dueDate }) => day >= start && day <= to && !covered.has(dueDate))
         .map(
           ({ day, dueDate }): RecurringOccurrence => ({
             subscriptionId: subscription.id,

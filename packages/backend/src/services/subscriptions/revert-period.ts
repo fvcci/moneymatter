@@ -11,6 +11,7 @@ import { deleteTrashed } from '@services/transactions/trash/delete-trashed';
 import { Op } from 'sequelize';
 
 import { findSubscriptionOrThrow } from './helpers';
+import { unlinkTransactionsFromSubscription } from './unlink-transactions';
 
 interface RevertPeriodParams {
   userId: number;
@@ -89,6 +90,7 @@ export const revertPeriod = withTransaction(
     // balance returns to its pre-payment value. A user-linked transaction
     // (transactionAutoCreated === false) is never deleted — the user keeps their own
     // row, the period just stops pointing at it.
+    let retainedPayment = period.transactionId;
     if (period.transactionId != null && period.transactionAutoCreated) {
       const tx = await Transactions.findByPk(period.transactionId, {
         attributes: ['accountId', 'accountType', 'isPlanned', 'time', 'externalData', 'deletedAt', 'deletionReason'],
@@ -102,6 +104,7 @@ export const revertPeriod = withTransaction(
           : null;
       const isDeletableLive = !!tx && !tx.deletedAt && (!account || isUserRowOnAccount({ account, transaction: tx }));
 
+      retainedPayment = tx && !tx.deletedAt && !isDeletableLive ? period.transactionId : null;
       if (isTrashed || isDeletableLive) {
         // The caller's say on the delete, taken on the state this transaction holds the lock for.
         assertCanDeleteTransaction?.();
@@ -121,6 +124,12 @@ export const revertPeriod = withTransaction(
           }
         }
       }
+    }
+
+    if (retainedPayment != null) {
+      // A rule can link the payment to both the period and the subscription. Leaving the
+      // subscription link active would immediately cover the reopened bill in projections.
+      await unlinkTransactionsFromSubscription({ userId, subscriptionId, transactionIds: [retainedPayment] });
     }
 
     await period.update({

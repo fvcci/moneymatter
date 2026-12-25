@@ -66,6 +66,14 @@ export function placeWidgets<T extends StoredDashboardWidget>({ widgets }: { wid
 export const sortByPosition = <T extends PlacedDashboardWidget>({ widgets }: { widgets: T[] }): T[] =>
   [...widgets].sort((a, b) => a.y - b.y || a.x - b.x);
 
+const BUDGET_WIDGET_ID = 'budget';
+
+/** A display order only: positions stay as they are, and a dashboard without the budget keeps its order. */
+export const budgetFirst = <T extends PlacedDashboardWidget>({ widgets }: { widgets: T[] }): T[] => [
+  ...widgets.filter((widget) => widget.widgetId === BUDGET_WIDGET_ID),
+  ...widgets.filter((widget) => widget.widgetId !== BUDGET_WIDGET_ID),
+];
+
 const overlaps = ({ a, b }: { a: Rect; b: Rect }) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
