@@ -392,6 +392,8 @@ const { data: spikeDetails, error: spikeError } = useQuery({
         if (!first) continue;
         const amount = Math.abs(visible.reduce((sum, leg) => sum + leg.refAmount, 0));
         if (!amount) continue;
+        // Unlisted spending can make the totals match even though only the list includes principal.
+        if (transaction.countPrincipalAsSpending === false) return null;
         total += amount;
         contributors.push({
           id: transaction.id,
@@ -419,11 +421,11 @@ watch(spikeError, (value) => {
 const spikeBreakdown = computed(() => {
   const day = hoverIndex.value;
   const details = spikeDetails.value;
-  if (!spikeDate.value || day === null || spikeError.value) return null;
+  if (!spikeDate.value || day === null || spikeError.value || details === null) return null;
   const title = t('dashboard.widgets.spendingPace.tooltip.spikeFrom', {
     date: formatLocal(addDays(payMonth.value.prevStart, day), 'MMM d'),
   });
-  if (!details) return { title, rows: null };
+  if (details === undefined) return { title, rows: null };
 
   // Cash flow nets refunds and can omit loan principal. The list returns gross amounts.
   const dayTotal = split.value.fullMonths.at(-1)?.[day] ?? 0;

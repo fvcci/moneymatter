@@ -499,6 +499,18 @@ describe('Spending Pace category exclusions', () => {
     wrapper.unmount();
   });
 
+  it('shows the saved selection immediately when a child is unchecked', async () => {
+    vi.mocked(getCashFlow).mockResolvedValue({ periods: [], totals });
+    const { wrapper, save } = mountWidget(['group', 'other']);
+    await flushPromises();
+    await wrapper.get('[data-testid="sp-exclude-categories-btn"]').trigger('click');
+    await wrapper.get('[data-testid="ec-row-child"]').trigger('click');
+    expect(wrapper.get('[data-testid="ec-chips"]').text()).toBe('Other');
+    await wrapper.get('[data-testid="ec-save-btn"]').trigger('click');
+    expect(save).toHaveBeenCalledWith({ id: 'pace', config: { excludedCategoryIds: ['other'] } });
+    wrapper.unmount();
+  });
+
   it('keeps an individually excluded child after it moves to a different group', async () => {
     vi.mocked(getCashFlow).mockResolvedValue({ periods: [], totals });
     const { wrapper, save } = mountWidget();
@@ -692,6 +704,45 @@ describe('Spending Pace category exclusions', () => {
     expect(wrapper.text()).not.toContain('Gross charge');
     expect(wrapper.text()).not.toContain('dashboard.widgets.spendingPace.tooltip.spikeFrom');
     expect(wrapper.findAllComponents(ChartTooltipRow).some((row) => row.props('value')?.includes('30'))).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('hides the breakdown when omitted principal and uncategorized spending cancel out', async () => {
+    // Cash flow counts 30 in interest and 70 in uncategorized spending. The list only returns the gross loan payment.
+    mockSpikeDay(100);
+    vi.mocked(loadTransactions).mockResolvedValue([
+      buildSystemExpenseTransaction({
+        amount: 100,
+        refAmount: 100,
+        countPrincipalAsSpending: false,
+        transferNature: TRANSACTION_TRANSFER_NATURE.transfer_to_loan,
+        note: 'Gross loan payment',
+      }),
+    ]);
+    const { wrapper } = mountWidget();
+    await hoverSpike(wrapper);
+    expect(loadTransactions).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).not.toContain('Gross loan payment');
+    expect(wrapper.text()).not.toContain('dashboard.widgets.spendingPace.tooltip.spikeFrom');
+    expect(wrapper.findAllComponents(ChartTooltipRow).some((row) => row.props('value')?.includes('100'))).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('keeps the breakdown when the entire loan payment is in an excluded category', async () => {
+    mockSpikeDay(40);
+    vi.mocked(loadTransactions).mockResolvedValue([
+      buildSystemExpenseTransaction({
+        categoryId: 'child' as RecordId,
+        amount: 100,
+        refAmount: 100,
+        countPrincipalAsSpending: false,
+        transferNature: TRANSACTION_TRANSFER_NATURE.transfer_to_loan,
+      }),
+      buildSystemExpenseTransaction({ amount: 40, refAmount: 40, note: 'Visible expense' }),
+    ]);
+    const { wrapper } = mountWidget(['group']);
+    await hoverSpike(wrapper);
+    expect(wrapper.text()).toContain('Visible expense');
     wrapper.unmount();
   });
 

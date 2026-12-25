@@ -98,6 +98,13 @@ describe('toggleExclusion', () => {
     expect(result).toEqual([]);
   });
 
+  it('restores every ancestor of a restored leaf and keeps siblings and unrelated exclusions', () => {
+    const excludedIds = toggleExclusion({ excludedIds: ['sport'], categoryId: 'food', descendantsById });
+    const result = toggleExclusion({ excludedIds, categoryId: 'sushi', descendantsById });
+
+    expect(result.toSorted()).toEqual(['burgers', 'groceries', 'sport']);
+  });
+
   it('leaves unrelated exclusions in place', () => {
     const result = toggleExclusion({ excludedIds: ['sport'], categoryId: 'groceries', descendantsById });
 

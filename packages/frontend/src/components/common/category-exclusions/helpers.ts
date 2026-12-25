@@ -75,6 +75,10 @@ export const toggleExclusion = ({
 
   if (next.has(categoryId)) {
     subtree.forEach((id) => next.delete(id));
+    // Any excluded ancestor would hide this category again when the filter is applied.
+    for (const id of next) {
+      if (descendantsById[id]?.includes(categoryId)) next.delete(id);
+    }
   } else {
     subtree.forEach((id) => next.add(id));
   }
