@@ -1,12 +1,14 @@
 import { type UserSettingsSchema, getUserSettings, patchUserSettings } from '@/api/user-settings';
 import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
+import { ApiErrorResponseError, NetworkError } from '@/js/errors';
 import { ANALYTICS_HEADER_ACTIONS_ID } from '@/pages/analytics/utils';
 import { ROUTES_NAMES } from '@/routes/constants';
-import type { ProjectionPlan } from '@bt/shared/types';
+import { API_ERROR_CODES, type ProjectionPlan } from '@bt/shared/types';
 import { createTestingPinia } from '@pinia/testing';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import * as dataMocks from '@tests/mocks';
 import { DOMWrapper, type VueWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { isEqual } from 'lodash-es';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
 import { createI18n } from 'vue-i18n';
@@ -107,6 +109,16 @@ const i18n = createI18n({
 /** What the server holds. Assigning to it stands for a change made in another tab. */
 let stored: UserSettingsSchema;
 
+/** Like the server: plans are written only when the patch names the stored ones as expected. */
+const applyPatch = ({ patch }: { patch: Parameters<typeof patchUserSettings>[0] }): UserSettingsSchema => {
+  const { expectedProjectionPlans, ...changes } = structuredClone(patch);
+  if (changes.projectionPlans && !isEqual(expectedProjectionPlans, stored.projectionPlans ?? [])) {
+    throw new ApiErrorResponseError('Projection plans changed', { code: API_ERROR_CODES.conflict });
+  }
+  stored = { ...stored, ...(changes as UserSettingsSchema) };
+  return structuredClone(stored);
+};
+
 const field = ({ wrapper, label }: { wrapper: VueWrapper; label: string }) =>
   wrapper
     .findAll('label')
@@ -184,10 +196,7 @@ describe('financial projections page', () => {
     vi.clearAllMocks();
     stored = { locale: 'en', projectionPlans: [PLAN] };
     vi.mocked(getUserSettings).mockImplementation(async () => structuredClone(stored));
-    vi.mocked(patchUserSettings).mockImplementation(async (patch) => {
-      stored = { ...stored, ...(structuredClone(patch) as UserSettingsSchema) };
-      return structuredClone(stored);
-    });
+    vi.mocked(patchUserSettings).mockImplementation(async (patch) => applyPatch({ patch }));
   });
 
   it('compares an edited plan with the saved original and leaves the saved data alone', async () => {
@@ -246,6 +255,26 @@ describe('financial projections page', () => {
       expect(yearDetails({ wrapper }), key).toEqual(expected);
       expect(chart.attributes('aria-valuenow'), key).toBe(year);
     }
+  });
+
+  it('moves the forecast to a new start year without replacing balances or comparing different years', async () => {
+    const { wrapper } = await mountPage();
+    const timeline = wrapper
+      .findAll('button')
+      .find((item) => item.text().includes('analytics.projections.inputs.sections.timeline.title'))!;
+    await timeline.trigger('click');
+    const year = field({ wrapper, label: 'analytics.projections.inputs.fields.startYear.label' });
+
+    await year.setValue('');
+    expect(isDisabled({ wrapper, text: SAVE })).toBe(true);
+    expect(wrapper.text()).not.toContain('NaN');
+
+    await year.setValue('2031');
+    expect(yearDetails({ wrapper })).toEqual({ ...RETIREMENT_YEAR, title: 'Age 41, 2032' });
+    expect(wrapper.text()).not.toContain('vs Original');
+
+    await button({ wrapper, text: SAVE }).trigger('click');
+    await vi.waitFor(() => expect(stored.projectionPlans).toEqual([{ ...PLAN, startYear: 2031 }]));
   });
 
   it('disables saving while an amount or the name is blank', async () => {
@@ -336,5 +365,45 @@ describe('financial projections page', () => {
     expect(stored.projectionPlans).toEqual([changedElsewhere]);
     expect(wrapper.text()).toContain('analytics.projections.notices.outdated');
     expect(field({ wrapper, label: NAME }).element.value).toBe('My edit');
+  });
+
+  it('shows only the conflict notice when another device saves right before the patch, and keeps the edits', async () => {
+    const { wrapper } = await mountPage();
+    const changedElsewhere = { ...PLAN, spending: 50_000 };
+    await field({ wrapper, label: NAME }).setValue('My edit');
+    vi.mocked(getUserSettings).mockImplementationOnce(async () => {
+      const fetched = structuredClone(stored);
+      stored = { ...stored, projectionPlans: [changedElsewhere] };
+      return fetched;
+    });
+
+    await button({ wrapper, text: SAVE }).trigger('click');
+    await vi.waitFor(() => expect(addErrorNotification).toHaveBeenCalled());
+    await flushPromises();
+
+    expect(addErrorNotification).toHaveBeenCalledExactlyOnceWith('analytics.projections.errors.conflict');
+    expect(patchUserSettings).toHaveBeenCalledTimes(1);
+    expect(stored.projectionPlans).toEqual([changedElsewhere]);
+    expect(wrapper.text()).toContain('analytics.projections.notices.outdated');
+    expect(field({ wrapper, label: NAME }).element.value).toBe('My edit');
+  });
+
+  it('reports a save whose response was lost as saved, without an error', async () => {
+    const { wrapper } = await mountPage();
+    await field({ wrapper, label: INCOME }).setValue('70000');
+    vi.mocked(patchUserSettings).mockImplementationOnce(async (patch) => {
+      applyPatch({ patch });
+      throw new NetworkError('Response lost');
+    });
+
+    await button({ wrapper, text: SAVE }).trigger('click');
+    await vi.waitFor(() =>
+      expect(addSuccessNotification).toHaveBeenCalledExactlyOnceWith('analytics.projections.saved'),
+    );
+    await flushPromises();
+
+    expect(addErrorNotification).not.toHaveBeenCalled();
+    expect(stored.projectionPlans).toEqual([{ ...PLAN, income: 70_000 }]);
+    expect(isDisabled({ wrapper, text: SAVE })).toBe(true);
   });
 });

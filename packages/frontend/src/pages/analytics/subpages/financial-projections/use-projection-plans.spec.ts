@@ -1,20 +1,29 @@
+import { api } from '@/api/_api';
 import { type UserSettingsSchema, getUserSettings, patchUserSettings } from '@/api/user-settings';
-import { MAX_PROJECTION_PLANS, type ProjectionFlow, type ProjectionPlan } from '@bt/shared/types';
+import { useUserSettings } from '@/composable/data-queries/user-settings';
+import { ApiErrorResponseError, NetworkError } from '@/js/errors';
+import { captureException } from '@/lib/sentry';
+import { API_ERROR_CODES, MAX_PROJECTION_PLANS, type ProjectionFlow, type ProjectionPlan } from '@bt/shared/types';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { mount } from '@vue/test-utils';
+import { isEqual } from 'lodash-es';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, reactive } from 'vue';
 
 import { useProjectionPlans } from './use-projection-plans';
 
+const { addErrorNotification } = vi.hoisted(() => ({ addErrorNotification: vi.fn() }));
+
+vi.mock('@/api/_api', () => ({ api: { patch: vi.fn() } }));
 vi.mock('@/api/user-settings', () => ({
   getUserSettings: vi.fn(),
   updateUserSettings: vi.fn(),
   patchUserSettings: vi.fn(),
 }));
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+vi.mock('@/i18n', () => ({ i18n: { global: { t: (key: string) => key } } }));
 vi.mock('@/components/notification-center', () => ({
-  useNotificationCenter: () => ({ addErrorNotification: vi.fn() }),
+  useNotificationCenter: () => ({ addErrorNotification }),
 }));
 vi.mock('@/lib/sentry', () => ({ captureException: vi.fn() }));
 
@@ -52,14 +61,40 @@ const buildPlans = ({ count }: { count: number }) =>
 /** What the server holds. Assigning to it stands for a change made in another tab. */
 let stored: UserSettingsSchema;
 
-const mountPlans = async ({ plans }: { plans?: ProjectionPlan[] } = {}) => {
-  stored = { locale: 'en', projectionPlans: plans };
+type SettingsPatch = Parameters<typeof patchUserSettings>[0];
 
-  let result!: ReturnType<typeof useProjectionPlans>;
+/** Like the server: plans are written only when the patch names the stored ones as expected. */
+const applyPatch = ({ patch }: { patch: SettingsPatch }): UserSettingsSchema => {
+  const { expectedProjectionPlans, ...changes } = structuredClone(patch);
+  if (changes.projectionPlans && !isEqual(expectedProjectionPlans, stored.projectionPlans ?? [])) {
+    throw new ApiErrorResponseError('Projection plans changed', { code: API_ERROR_CODES.conflict });
+  }
+  stored = { ...stored, ...(changes as UserSettingsSchema) };
+  return structuredClone(stored);
+};
+
+/** The next fetch still returns the current plans, and another device saves `plans` right after it. */
+const saveElsewhereAfterNextFetch = ({ plans }: { plans: ProjectionPlan[] }) =>
+  vi.mocked(getUserSettings).mockImplementationOnce(async () => {
+    const fetched = structuredClone(stored);
+    stored = { ...stored, projectionPlans: plans };
+    return fetched;
+  });
+
+/** The server stores the next patch, but its response never arrives. */
+const loseNextPatchResponse = ({ onStored }: { onStored?: () => void } = {}) =>
+  vi.mocked(patchUserSettings).mockImplementationOnce(async (patch) => {
+    applyPatch({ patch });
+    onStored?.();
+    throw new NetworkError('Response lost');
+  });
+
+const mountComposable = <T>({ use }: { use: () => T }): T => {
+  let result!: T;
   mount(
     defineComponent({
       setup() {
-        result = useProjectionPlans();
+        result = use();
         return () => null;
       },
     }),
@@ -71,25 +106,42 @@ const mountPlans = async ({ plans }: { plans?: ProjectionPlan[] } = {}) => {
       },
     },
   );
+  return result;
+};
+
+const mountPlans = async ({ plans }: { plans?: ProjectionPlan[] } = {}) => {
+  stored = { locale: 'en', projectionPlans: plans };
+
+  const result = mountComposable({ use: useProjectionPlans });
   await vi.waitFor(() => expect(result.isLoading.value).toBe(false));
 
   return result;
 };
 
+type Plans = Awaited<ReturnType<typeof mountPlans>>;
+
 describe('useProjectionPlans', () => {
   const a = buildPlan({ id: 'a' });
   const b = buildPlan({ id: 'b' });
+  const c = buildPlan({ id: 'c' });
+  const renamedA = { ...a, name: 'Renamed' };
+
+  /** Every kind of write, each starting from the stored plans `[a, b]`. */
+  const WRITES = [
+    { write: 'adding a plan', run: ({ save }: Plans) => save({ plan: c, original: null }), result: [a, b, c] },
+    { write: 'editing a plan', run: ({ save }: Plans) => save({ plan: renamedA, original: a }), result: [renamedA, b] },
+    { write: 'deleting a plan', run: ({ remove }: Plans) => remove({ original: a }), result: [b] },
+  ];
 
   beforeEach(() => {
+    addErrorNotification.mockClear();
+    vi.mocked(captureException).mockClear();
     vi.mocked(getUserSettings)
       .mockReset()
       .mockImplementation(async () => structuredClone(stored));
     vi.mocked(patchUserSettings)
       .mockReset()
-      .mockImplementation(async (patch) => {
-        stored = { ...stored, ...(structuredClone(patch) as UserSettingsSchema) };
-        return structuredClone(stored);
-      });
+      .mockImplementation(async (patch) => applyPatch({ patch }));
   });
 
   it('saves the first plan when none are stored', async () => {
@@ -97,18 +149,37 @@ describe('useProjectionPlans', () => {
     expect(plans.value).toEqual([]);
 
     expect(await save({ plan: a, original: null })).toBe('ok');
+    expect(vi.mocked(patchUserSettings).mock.calls[0]![0]).toEqual({
+      projectionPlans: [a],
+      expectedProjectionPlans: [],
+    });
     expect(plans.value).toEqual([a]);
+  });
+
+  it.each(WRITES)('sends the fetched plans along when $write', async ({ run, result }) => {
+    const composable = await mountPlans({ plans: [a, b] });
+
+    expect(await run(composable)).toBe('ok');
+
+    expect(patchUserSettings).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(patchUserSettings).mock.calls[0]![0]).toEqual({
+      projectionPlans: result,
+      expectedProjectionPlans: [a, b],
+    });
+    expect(composable.plans.value).toEqual(result);
   });
 
   it('adds a plan next to one saved in another tab and patches only the plans', async () => {
     const { plans, save } = await mountPlans({ plans: [a] });
     stored = { ...stored, locale: 'uk', projectionPlans: [a, b] };
-    const c = buildPlan({ id: 'c' });
 
     expect(await save({ plan: c, original: null })).toBe('ok');
 
     expect(patchUserSettings).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(patchUserSettings).mock.calls[0]![0]).toEqual({ projectionPlans: [a, b, c] });
+    expect(vi.mocked(patchUserSettings).mock.calls[0]![0]).toEqual({
+      projectionPlans: [a, b, c],
+      expectedProjectionPlans: [a, b],
+    });
     expect(stored.locale).toBe('uk');
     expect(plans.value).toEqual([a, b, c]);
   });
@@ -137,6 +208,87 @@ describe('useProjectionPlans', () => {
 
     expect(patchUserSettings).not.toHaveBeenCalled();
     expect(stored.projectionPlans).toEqual(latest);
+  });
+
+  it.each(WRITES)('refuses $write when another device saves after the fetch, and shows its plans', async ({ run }) => {
+    const composable = await mountPlans({ plans: [a, b] });
+    const savedElsewhere = [{ ...a, name: 'Edited elsewhere' }, b];
+    saveElsewhereAfterNextFetch({ plans: savedElsewhere });
+
+    expect(await run(composable)).toBe('conflict');
+
+    expect(patchUserSettings).toHaveBeenCalledTimes(1);
+    expect(stored.projectionPlans).toEqual(savedElsewhere);
+    expect(composable.plans.value).toEqual(savedElsewhere);
+    expect(addErrorNotification).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it('still reports a refused patch as a conflict when the plans cannot be fetched again', async () => {
+    const { save } = await mountPlans({ plans: [a, b] });
+    saveElsewhereAfterNextFetch({ plans: [b] }).mockRejectedValueOnce(new NetworkError('offline'));
+
+    expect(await save({ plan: renamedA, original: a })).toBe('conflict');
+    expect(stored.projectionPlans).toEqual([b]);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each(WRITES)('reports success for $write when only the response was lost', async ({ run, result }) => {
+    const composable = await mountPlans({ plans: [a, b] });
+    loseNextPatchResponse();
+
+    expect(await run(composable)).toBe('ok');
+
+    expect(patchUserSettings).toHaveBeenCalledTimes(1);
+    expect(stored.projectionPlans).toEqual(result);
+    expect(composable.plans.value).toEqual(result);
+    expect(addErrorNotification).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it('confirms a lost response by the submitted plan, whatever happened to the other plans', async () => {
+    const { plans, save } = await mountPlans({ plans: [a, b] });
+    loseNextPatchResponse({ onStored: () => (stored = { ...stored, projectionPlans: [renamedA, c] }) });
+
+    expect(await save({ plan: renamedA, original: a })).toBe('ok');
+    expect(plans.value).toEqual([renamedA, c]);
+  });
+
+  it.each([
+    { kind: 'a new plan', plan: c, original: null },
+    { kind: 'an edited plan', plan: renamedA, original: a },
+  ])('reports a conflict when $kind is edited elsewhere after its response was lost', async ({ plan, original }) => {
+    const { plans, save } = await mountPlans({ plans: [a, b] });
+    const newer = { ...plan, name: 'Newer edit' };
+    loseNextPatchResponse({
+      onStored: () => {
+        stored = {
+          ...stored,
+          projectionPlans: stored.projectionPlans!.map((item) => (item.id === plan.id ? newer : item)),
+        };
+      },
+    });
+
+    expect(await save({ plan, original })).toBe('conflict');
+
+    expect(patchUserSettings).toHaveBeenCalledTimes(1);
+    expect(plans.value).toContainEqual(newer);
+    expect(stored.projectionPlans).toContainEqual(newer);
+  });
+
+  it('does not claim success when a lost response cannot be confirmed', async () => {
+    const { plans, isError, save } = await mountPlans({ plans: [a] });
+    loseNextPatchResponse({
+      onStored: () => vi.mocked(getUserSettings).mockRejectedValueOnce(new NetworkError('offline')),
+    });
+
+    expect(await save({ plan: renamedA, original: a })).toBe('error');
+
+    expect(plans.value).toEqual([a]);
+    expect(isError.value).toBe(false);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ error: expect.objectContaining({ message: 'Response lost' }) }),
+    );
   });
 
   it('refuses a new plan whose id is already stored', async () => {
@@ -201,12 +353,15 @@ describe('useProjectionPlans', () => {
     expect(isError.value).toBe(false);
   });
 
-  it('returns an error when the patch fails, and accepts a retry', async () => {
+  it('returns an error when the patch fails, leaves the message to the caller, and accepts a retry', async () => {
     const { plans, save } = await mountPlans({ plans: [a] });
-    vi.mocked(patchUserSettings).mockRejectedValueOnce(new Error('rejected'));
+    const error = new Error('rejected');
+    vi.mocked(patchUserSettings).mockRejectedValueOnce(error);
 
     expect(await save({ plan: b, original: null })).toBe('error');
     expect(stored.projectionPlans).toEqual([a]);
+    expect(addErrorNotification).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ error }));
 
     expect(await save({ plan: b, original: null })).toBe('ok');
     expect(plans.value).toEqual([a, b]);
@@ -218,5 +373,31 @@ describe('useProjectionPlans', () => {
 
     expect(isError.value).toBe(true);
     expect(plans.value).toEqual([]);
+  });
+
+  it('keeps the generic error and refetch for a failed patch of another setting', async () => {
+    stored = { locale: 'en' };
+    const { isLoading, patchAsync } = mountComposable({ use: () => useUserSettings() });
+    await vi.waitFor(() => expect(isLoading.value).toBe(false));
+    vi.mocked(getUserSettings).mockClear();
+    vi.mocked(patchUserSettings).mockRejectedValueOnce(new Error('rejected'));
+
+    await expect(patchAsync({ locale: 'uk' })).rejects.toThrow('rejected');
+
+    expect(addErrorNotification).toHaveBeenCalledExactlyOnceWith('common.errors.settingsSaveFailed');
+    await vi.waitFor(() => expect(getUserSettings).toHaveBeenCalledTimes(1));
+  });
+
+  it('silences the API client error only for a patch that carries plans', async () => {
+    const actual = await vi.importActual<typeof import('@/api/user-settings')>('@/api/user-settings');
+    const plansPatch = { projectionPlans: [], expectedProjectionPlans: [a] };
+
+    await actual.patchUserSettings(plansPatch);
+    await actual.patchUserSettings({ locale: 'uk' });
+
+    expect(vi.mocked(api.patch).mock.calls).toEqual([
+      ['/user/settings', plansPatch, { silent: true }],
+      ['/user/settings', { locale: 'uk' }, { silent: false }],
+    ]);
   });
 });

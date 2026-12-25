@@ -45,7 +45,9 @@ export const useUserSettings = (
   const patchMutation = useMutation({
     mutationFn: patchUserSettings,
     onSuccess: (data) => queryClient.setQueryData(queryArray, () => data),
-    onError: () => {
+    onError: (_error, patch) => {
+      // `useProjectionPlans` refetches the settings and picks the message itself.
+      if (patch.projectionPlans) return;
       addErrorNotification(t('common.errors.settingsSaveFailed'));
       invalidate();
     },

@@ -4,6 +4,8 @@ import {
   MAX_PROJECTION_PLANS,
   MAX_SAVED_TRANSACTION_VIEWS,
   PAYMENT_TYPES,
+  PROJECTION_NAME_MAX_LENGTH,
+  type ProjectionPlan,
 } from '@bt/shared/types';
 import { generateRandomRecordId } from '@common/lib/record-id-helpers';
 import { beforeEach, describe, expect, it } from '@jest/globals';
@@ -15,6 +17,32 @@ import * as helpers from '@tests/helpers';
 const dropSeededSettingsRow = async () => {
   const { id: userId } = await helpers.getUserInfo({ raw: true });
   await UserSettings.destroy({ where: { userId } });
+};
+
+const PROJECTION_PLAN: ProjectionPlan = {
+  id: 'plan-1',
+  name: 'Base case',
+  currency: 'USD',
+  startYear: 2026,
+  age: 30,
+  retireAge: 65,
+  endAge: 90,
+  cash: 10_000,
+  investments: 50_000,
+  property: 0,
+  debt: 5_000,
+  debtRate: 4.5,
+  debtPayment: 200,
+  income: 80_000,
+  spending: 45_000,
+  retirementSpending: 40_000,
+  retirementIncome: 15_000,
+  returnRate: 6,
+  inflation: 2.5,
+  volatility: 12,
+  raiseRate: 3,
+  reserve: 10_000,
+  flows: [{ id: 'flow-1', name: 'Car', kind: 'expense', amount: 20_000, start: 'retirement', end: null }],
 };
 
 describe('Patch user settings', () => {
@@ -166,64 +194,183 @@ describe('Patch user settings', () => {
   });
 
   it('saves projectionPlans, keeps them through unrelated writes and a rejected patch, and removes them', async () => {
-    const plan = {
-      id: 'plan-1',
-      name: 'Base case',
-      currency: 'USD',
-      startYear: 2026,
-      age: 30,
-      retireAge: 65,
-      endAge: 90,
-      cash: 10_000,
-      investments: 50_000,
-      property: 0,
-      debt: 5_000,
-      debtRate: 4.5,
-      debtPayment: 200,
-      income: 80_000,
-      spending: 45_000,
-      retirementSpending: 40_000,
-      retirementIncome: 15_000,
-      returnRate: 6,
-      inflation: 2.5,
-      volatility: 12,
-      raiseRate: 3,
-      reserve: 10_000,
-      flows: [{ id: 'flow-1', name: 'Car', kind: 'expense', amount: 20_000, start: 'retirement', end: null }],
-    };
-    const secondPlan = { ...plan, id: 'plan-2', cash: 0, returnRate: 0, flows: [] };
+    const secondPlan = { ...PROJECTION_PLAN, id: 'plan-2', cash: 0, returnRate: 0, flows: [] };
+    const plans = [PROJECTION_PLAN, secondPlan];
     expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toBeUndefined();
 
-    await helpers.patchUserSettings({ raw: true, patch: { payday: 15, projectionPlans: [plan, secondPlan] } });
-    expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toStrictEqual([plan, secondPlan]);
+    const saved = await helpers.patchUserSettings({
+      raw: true,
+      patch: { payday: 15, projectionPlans: plans, expectedProjectionPlans: [] },
+    });
+    expect(saved.projectionPlans).toStrictEqual(plans);
+    expect(saved).not.toHaveProperty('expectedProjectionPlans');
 
     await helpers.patchUserSettings({ raw: true, patch: { hideZeroBalances: true } });
     await helpers.updateUserSettings({ raw: true, settings: { locale: 'uk' } });
-    const invalid = await helpers.patchUserSettings({ patch: { projectionPlans: [{ ...plan, endAge: 60 }] } });
-    expect(invalid.statusCode).toBe(ERROR_CODES.ValidationError);
-    expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toStrictEqual([plan, secondPlan]);
+    for (const patch of [
+      { projectionPlans: [{ ...PROJECTION_PLAN, endAge: 60 }], expectedProjectionPlans: plans },
+      { projectionPlans: [], expectedProjectionPlans: [{ ...PROJECTION_PLAN, endAge: 60 }] },
+    ]) {
+      const invalid = await helpers.patchUserSettings({ patch });
+      expect(invalid.statusCode).toBe(ERROR_CODES.ValidationError);
+    }
+    expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toStrictEqual(plans);
 
-    const fullPlans = Array.from({ length: MAX_PROJECTION_PLANS }, (_, index) => ({
-      ...plan,
-      id: `plan-${index}`,
-      flows: Array.from({ length: MAX_PROJECTION_FLOWS }, (_flow, flowIndex) => ({
-        ...plan.flows[0]!,
-        id: `flow-${flowIndex}`,
-        name: 'Ж'.repeat(80),
-      })),
-    }));
-    expect(Buffer.byteLength(JSON.stringify({ projectionPlans: fullPlans }))).toBeGreaterThan(100 * 1024);
-    await helpers.patchUserSettings({ raw: true, patch: { projectionPlans: fullPlans } });
-    expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toStrictEqual(fullPlans);
-
-    const zeroed = { ...plan, cash: 0, flows: [] };
-    await helpers.patchUserSettings({ raw: true, patch: { projectionPlans: [zeroed] } });
+    const zeroed = { ...PROJECTION_PLAN, cash: 0, flows: [] };
+    await helpers.patchUserSettings({
+      raw: true,
+      patch: { projectionPlans: [zeroed], expectedProjectionPlans: plans },
+    });
     expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toStrictEqual([zeroed]);
 
-    await helpers.patchUserSettings({ raw: true, patch: { projectionPlans: [] } });
+    await helpers.patchUserSettings({
+      raw: true,
+      patch: { projectionPlans: [], expectedProjectionPlans: [zeroed] },
+    });
+    // Another device changes its language using the settings it cached before the deletion.
+    const staleSettings: SettingsSchema = { locale: 'en', projectionPlans: [zeroed] };
+    await helpers.updateUserSettings({ raw: true, settings: staleSettings });
     const cleared = await helpers.getUserSettings({ raw: true });
     expect(cleared.projectionPlans).toStrictEqual([]);
-    expect(cleared.payday).toBe(15);
+    expect(cleared).not.toHaveProperty('expectedProjectionPlans');
+    expect(cleared).toMatchObject({ payday: 15, hideZeroBalances: true, locale: 'en' });
+  });
+
+  it('replaces a full set of projectionPlans with another of the same size and rejects a stale copy of it', async () => {
+    const buildFullPlans = ({ letter }: { letter: string }): ProjectionPlan[] =>
+      Array.from({ length: MAX_PROJECTION_PLANS }, (_, index) => ({
+        ...PROJECTION_PLAN,
+        id: `plan-${index}`,
+        flows: Array.from({ length: MAX_PROJECTION_FLOWS }, (_flow, flowIndex) => ({
+          ...PROJECTION_PLAN.flows[0]!,
+          id: `flow-${flowIndex}`,
+          name: letter.repeat(PROJECTION_NAME_MAX_LENGTH),
+        })),
+      }));
+    const byteLength = ({ plans }: { plans: ProjectionPlan[] }) => Buffer.byteLength(JSON.stringify(plans));
+
+    const fullPlans = buildFullPlans({ letter: 'Ж' });
+    const replacement = buildFullPlans({ letter: 'Я' });
+    expect(byteLength({ plans: fullPlans })).toBeGreaterThan(100 * 1024);
+    expect(byteLength({ plans: replacement })).toBe(byteLength({ plans: fullPlans }));
+
+    await helpers.patchUserSettings({
+      raw: true,
+      patch: { payday: 15, projectionPlans: fullPlans, expectedProjectionPlans: [] },
+    });
+    expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toStrictEqual(fullPlans);
+
+    const replaced = await helpers.patchUserSettings({
+      patch: { projectionPlans: replacement, expectedProjectionPlans: fullPlans },
+    });
+    expect(replaced.statusCode).toBe(200);
+
+    // Differs from the stored plans only in the last event of the last plan.
+    const almostCurrent = structuredClone(replacement);
+    almostCurrent.at(-1)!.flows.at(-1)!.amount += 1;
+    const rejected = await helpers.patchUserSettings({
+      patch: { projectionPlans: fullPlans, expectedProjectionPlans: almostCurrent },
+    });
+    expect(rejected.statusCode).toBe(ERROR_CODES.ConflictError);
+
+    const stored = await helpers.getUserSettings({ raw: true });
+    expect(stored.projectionPlans).toStrictEqual(replacement);
+    expect(stored.payday).toBe(15);
+  });
+
+  it('rejects projectionPlans based on missing or outdated plans and stores nothing from the patch', async () => {
+    const edited = { ...PROJECTION_PLAN, name: 'Private plan name', income: 90_000 };
+    const added = { ...PROJECTION_PLAN, id: 'plan-2' };
+
+    const expectConflict = async ({ patch }: { patch: Record<string, unknown> }) => {
+      const before = await helpers.getUserSettings({ raw: true });
+      const response = await helpers.patchUserSettings({ patch: { locale: 'uk', ...patch } });
+
+      expect(response.statusCode).toBe(ERROR_CODES.ConflictError);
+      expect(JSON.stringify(response.body)).not.toContain(edited.name);
+      expect(await helpers.getUserSettings({ raw: true })).toStrictEqual(before);
+    };
+
+    // Nothing stored yet: the expected plans are an empty list, and still required.
+    await expectConflict({ patch: { projectionPlans: [PROJECTION_PLAN] } });
+    await expectConflict({ patch: { projectionPlans: [PROJECTION_PLAN], expectedProjectionPlans: [added] } });
+
+    await helpers.patchUserSettings({
+      raw: true,
+      patch: { payday: 15, projectionPlans: [PROJECTION_PLAN], expectedProjectionPlans: [] },
+    });
+    await helpers.patchUserSettings({
+      raw: true,
+      patch: { projectionPlans: [edited, added], expectedProjectionPlans: [PROJECTION_PLAN] },
+    });
+
+    await expectConflict({ patch: { projectionPlans: [] } });
+    for (const expectedProjectionPlans of [[], [PROJECTION_PLAN], [PROJECTION_PLAN, added], [added, edited]]) {
+      await expectConflict({ patch: { projectionPlans: [PROJECTION_PLAN], expectedProjectionPlans } });
+    }
+
+    // Without `projectionPlans` there is nothing to compare, and the expected plans are not stored.
+    const unrelated = await helpers.patchUserSettings({
+      raw: true,
+      patch: { hideZeroBalances: true, expectedProjectionPlans: [] },
+    });
+    expect(unrelated).not.toHaveProperty('expectedProjectionPlans');
+    expect(unrelated).toMatchObject({ payday: 15, hideZeroBalances: true });
+    expect(unrelated.projectionPlans).toStrictEqual([edited, added]);
+  });
+
+  it('ignores a projectionPlans copy sent through a full update', async () => {
+    // The first write creates the row straight from the PUT body.
+    await dropSeededSettingsRow();
+    const stalePut: SettingsSchema = { locale: 'uk', projectionPlans: [PROJECTION_PLAN] };
+    const created = await helpers.updateUserSettings({ raw: true, settings: stalePut });
+    expect(created.locale).toBe('uk');
+    expect(created.projectionPlans).toBeUndefined();
+
+    const current = [
+      { ...PROJECTION_PLAN, name: 'Renamed' },
+      { ...PROJECTION_PLAN, id: 'plan-2' },
+    ];
+    await helpers.patchUserSettings({
+      raw: true,
+      patch: { payday: 15, projectionPlans: current, expectedProjectionPlans: [] },
+    });
+
+    const ignoredCopies: ProjectionPlan[][] = [[PROJECTION_PLAN], [], [{ ...PROJECTION_PLAN, endAge: 60 }]];
+    for (const [index, projectionPlans] of ignoredCopies.entries()) {
+      const locale = index % 2 ? 'uk' : 'en';
+      const settings: SettingsSchema = { locale, projectionPlans };
+      const response = await helpers.updateUserSettings({ settings });
+      expect(response.statusCode).toBe(200);
+
+      const stored = await helpers.getUserSettings({ raw: true });
+      expect(stored.projectionPlans).toStrictEqual(current);
+      expect(stored).toMatchObject({ locale, payday: 15 });
+    }
+  });
+
+  it('lets one of two racing projectionPlans edits win and keeps a racing patch of another setting', async () => {
+    await helpers.patchUserSettings({
+      raw: true,
+      patch: { projectionPlans: [PROJECTION_PLAN], expectedProjectionPlans: [] },
+    });
+
+    const edits = ['First tab', 'Second tab'].map((name) => [{ ...PROJECTION_PLAN, name }]);
+    const [unrelated, responses] = await Promise.all([
+      helpers.patchUserSettings({ patch: { payday: 15 } }),
+      Promise.all(
+        edits.map((projectionPlans) =>
+          helpers.patchUserSettings({ patch: { projectionPlans, expectedProjectionPlans: [PROJECTION_PLAN] } }),
+        ),
+      ),
+    ]);
+    expect(unrelated.statusCode).toBe(200);
+    expect(responses.map((response) => response.statusCode).toSorted()).toEqual([200, ERROR_CODES.ConflictError]);
+
+    const winner = edits[responses.findIndex((response) => response.statusCode === 200)];
+    const stored = await helpers.getUserSettings({ raw: true });
+    expect(stored.projectionPlans).toStrictEqual(winner);
+    expect(stored.payday).toBe(15);
   });
 
   it('stores a timezone under its canonical name and rejects an unknown one', async () => {

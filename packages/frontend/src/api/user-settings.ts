@@ -230,7 +230,17 @@ type DeepPartial<T> = {
       : T[K];
 };
 
-type UserSettingsPatch = DeepPartial<UserSettingsSchema>;
+interface ProjectionPlansPatch {
+  projectionPlans: ProjectionPlan[];
+  /**
+   * The full stored list `projectionPlans` was built from, empty when none are stored. The server
+   * answers 409 when it no longer matches. Sent with a patch only, never stored.
+   */
+  expectedProjectionPlans: ProjectionPlan[];
+}
+
+type UserSettingsPatch = DeepPartial<Omit<UserSettingsSchema, 'projectionPlans'>> &
+  (ProjectionPlansPatch | { [K in keyof ProjectionPlansPatch]?: never });
 
 /**
  * Partial settings update: only the keys present in `patch` change, the server
@@ -240,7 +250,8 @@ type UserSettingsPatch = DeepPartial<UserSettingsSchema>;
  * other tabs or in-flight mutations.
  */
 export const patchUserSettings = async (patch: UserSettingsPatch): Promise<UserSettingsSchema> => {
-  const result = await api.patch('/user/settings', patch);
+  // A failed plans patch may still have been stored, so its caller checks that before reporting an error.
+  const result = await api.patch('/user/settings', patch, { silent: patch.projectionPlans !== undefined });
 
   return result;
 };

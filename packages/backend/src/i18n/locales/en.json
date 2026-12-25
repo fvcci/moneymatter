@@ -739,7 +739,8 @@
     "rateSourceChangedMeanwhile": "The rate source of \"{{code}}\" changed while this one was being saved. Reload and try again."
   },
   "userSettings": {
-    "userSettingsNotFound": "User settings not found"
+    "userSettingsNotFound": "User settings not found",
+    "projectionPlansChanged": "Projection plans changed since they were loaded. Reload and try again."
   },
   "users": {
     "usernameAlreadyTaken": "Username \"{{username}}\" is already taken"
