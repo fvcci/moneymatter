@@ -1,4 +1,10 @@
-import { CATEGORY_ORDER_ROOT_KEY, MAX_SAVED_TRANSACTION_VIEWS, PAYMENT_TYPES } from '@bt/shared/types';
+import {
+  CATEGORY_ORDER_ROOT_KEY,
+  MAX_PROJECTION_FLOWS,
+  MAX_PROJECTION_PLANS,
+  MAX_SAVED_TRANSACTION_VIEWS,
+  PAYMENT_TYPES,
+} from '@bt/shared/types';
 import { generateRandomRecordId } from '@common/lib/record-id-helpers';
 import { beforeEach, describe, expect, it } from '@jest/globals';
 import { ERROR_CODES } from '@js/errors';
@@ -157,6 +163,67 @@ describe('Patch user settings', () => {
 
     await helpers.patchUserSettings({ raw: true, patch: { currencyDisplay: 'symbol' } });
     expect((await helpers.getUserSettings({ raw: true })).currencyDisplay).toBe('symbol');
+  });
+
+  it('saves projectionPlans, keeps them through unrelated writes and a rejected patch, and removes them', async () => {
+    const plan = {
+      id: 'plan-1',
+      name: 'Base case',
+      currency: 'USD',
+      startYear: 2026,
+      age: 30,
+      retireAge: 65,
+      endAge: 90,
+      cash: 10_000,
+      investments: 50_000,
+      property: 0,
+      debt: 5_000,
+      debtRate: 4.5,
+      debtPayment: 200,
+      income: 80_000,
+      spending: 45_000,
+      retirementSpending: 40_000,
+      retirementIncome: 15_000,
+      returnRate: 6,
+      inflation: 2.5,
+      volatility: 12,
+      raiseRate: 3,
+      reserve: 10_000,
+      flows: [{ id: 'flow-1', name: 'Car', kind: 'expense', amount: 20_000, start: 'retirement', end: null }],
+    };
+    const secondPlan = { ...plan, id: 'plan-2', cash: 0, returnRate: 0, flows: [] };
+    expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toBeUndefined();
+
+    await helpers.patchUserSettings({ raw: true, patch: { payday: 15, projectionPlans: [plan, secondPlan] } });
+    expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toStrictEqual([plan, secondPlan]);
+
+    await helpers.patchUserSettings({ raw: true, patch: { hideZeroBalances: true } });
+    await helpers.updateUserSettings({ raw: true, settings: { locale: 'uk' } });
+    const invalid = await helpers.patchUserSettings({ patch: { projectionPlans: [{ ...plan, endAge: 60 }] } });
+    expect(invalid.statusCode).toBe(ERROR_CODES.ValidationError);
+    expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toStrictEqual([plan, secondPlan]);
+
+    const fullPlans = Array.from({ length: MAX_PROJECTION_PLANS }, (_, index) => ({
+      ...plan,
+      id: `plan-${index}`,
+      flows: Array.from({ length: MAX_PROJECTION_FLOWS }, (_flow, flowIndex) => ({
+        ...plan.flows[0]!,
+        id: `flow-${flowIndex}`,
+        name: 'Ж'.repeat(80),
+      })),
+    }));
+    expect(Buffer.byteLength(JSON.stringify({ projectionPlans: fullPlans }))).toBeGreaterThan(100 * 1024);
+    await helpers.patchUserSettings({ raw: true, patch: { projectionPlans: fullPlans } });
+    expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toStrictEqual(fullPlans);
+
+    const zeroed = { ...plan, cash: 0, flows: [] };
+    await helpers.patchUserSettings({ raw: true, patch: { projectionPlans: [zeroed] } });
+    expect((await helpers.getUserSettings({ raw: true })).projectionPlans).toStrictEqual([zeroed]);
+
+    await helpers.patchUserSettings({ raw: true, patch: { projectionPlans: [] } });
+    const cleared = await helpers.getUserSettings({ raw: true });
+    expect(cleared.projectionPlans).toStrictEqual([]);
+    expect(cleared.payday).toBe(15);
   });
 
   it('stores a timezone under its canonical name and rejects an unknown one', async () => {

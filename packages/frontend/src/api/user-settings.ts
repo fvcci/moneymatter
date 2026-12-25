@@ -15,6 +15,7 @@ import type {
   SavedTransactionView,
   CurrencyDisplayPreference,
   NotificationPreferences,
+  ProjectionPlan,
   UnrealizedLossAlertsSettings,
 } from '@bt/shared/types';
 
@@ -201,6 +202,8 @@ export interface UserSettingsSchema {
   fire?: FireSettings;
   /** Server-written monthly FIRE settings snapshots, read by the pace comparison. */
   fireHistory?: FireSettingsSnapshot[];
+  /** Saved financial projections. A patch must carry the full list; an empty list removes them all. */
+  projectionPlans?: ProjectionPlan[];
 }
 
 export const getUserSettings = async (): Promise<UserSettingsSchema> => {

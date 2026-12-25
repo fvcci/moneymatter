@@ -170,6 +170,11 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/pages/analytics/subpages/fire/index.vue'),
           },
           {
+            path: 'financial-projections',
+            name: ROUTES_NAMES.analyticsFinancialProjections,
+            component: () => import('@/pages/analytics/subpages/financial-projections/index.vue'),
+          },
+          {
             path: 'net-worth-drivers',
             name: ROUTES_NAMES.analyticsNetWorthDrivers,
             component: () => import('@/pages/analytics/subpages/net-worth-drivers/index.vue'),

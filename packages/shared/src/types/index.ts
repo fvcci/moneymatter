@@ -27,6 +27,7 @@ export * from './investments';
 export * from './watchlist';
 export * from './venture';
 export * from './fire';
+export * from './projections';
 export * from './stats';
 export * from './sharing';
 export * from './notifications';

@@ -149,6 +149,8 @@ export function setupMiddleware(app: Express) {
     // Paths that need larger payloads
     const largePaths: Record<string, string[]> = {
       '1mb': [
+        // Saved projection plans can exceed 100 KB with 40 named events in each of 10 plans.
+        `${API_PREFIX}/user/settings`,
         `${API_PREFIX}/investments/securities/prices/bulk-upload`,
         // A manual categorization run can carry up to AI_CATEGORIZATION_MAX_TRANSACTIONS_PER_RUN
         // transaction ids, which is ~200KB of UUIDs.
