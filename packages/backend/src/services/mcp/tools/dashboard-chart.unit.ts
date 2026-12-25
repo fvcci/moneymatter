@@ -45,6 +45,22 @@ const day = (date: string, expenses: number) => ({
   netFlow: -expenses,
 });
 
+const plannedExpense = ({ accountId, amount }: { accountId: string; amount: number }) => ({
+  accountId,
+  time: new Date('2026-05-16T16:00:00Z'),
+  note: null,
+  refAmount: Money.fromDecimal(amount),
+  transactionType: TRANSACTION_TYPES.expense,
+});
+
+const recurringExpense = ({ accountId, refAmount }: { accountId: string; refAmount: number }) => ({
+  accountId,
+  name: 'Bill',
+  date: '2026-05-17',
+  refAmount,
+  transactionType: TRANSACTION_TYPES.expense,
+});
+
 describe('get_dashboard_chart', () => {
   beforeEach(() => {
     jest.resetAllMocks();
@@ -314,6 +330,99 @@ describe('get_dashboard_chart', () => {
       to: '2026-05-31',
       excludePlanned: false,
     });
+  });
+
+  it('projects only accounts included in stats, matching the balance it starts from', async () => {
+    settings({ dashboard: { widgets: [{ widgetId: 'balance-trend', config: { includeRecurring: true } }] } });
+    jest.mocked(getCombinedBalanceHistoryReport).mockResolvedValue([
+      {
+        date: '2026-05-14',
+        accountsBalance: 100,
+        cashBalance: 100,
+        realAssetsBalance: 0,
+        portfoliosBalance: 0,
+        venturesBalance: 0,
+        vehiclesBalance: 0,
+        loansBalance: 0,
+        totalBalance: 100,
+      },
+    ]);
+    jest.mocked(getAccounts).mockResolvedValue([
+      { id: 'included', status: 'active', accountCategory: 'cash', excludeFromStats: false },
+      { id: 'excluded', status: 'active', accountCategory: 'cash', excludeFromStats: true },
+    ] as never);
+    jest
+      .mocked(getTransactions)
+      .mockResolvedValue([
+        plannedExpense({ accountId: 'included', amount: 10 }),
+        plannedExpense({ accountId: 'excluded', amount: 1000 }),
+      ] as never);
+    jest
+      .mocked(getSubscriptionOccurrences)
+      .mockResolvedValue([
+        recurringExpense({ accountId: 'included', refAmount: 5 }),
+        recurringExpense({ accountId: 'excluded', refAmount: 2000 }),
+      ] as never);
+
+    expect(await read({ chart: 'balance-trend' })).toMatchObject({
+      points: [{ totalBalance: 100 }],
+      projection: { projectedValue: 85, planCount: 2 },
+    });
+
+    jest.mocked(getTransactions).mockResolvedValue([plannedExpense({ accountId: 'excluded', amount: 1000 })] as never);
+    jest
+      .mocked(getSubscriptionOccurrences)
+      .mockResolvedValue([recurringExpense({ accountId: 'excluded', refAmount: 2000 })] as never);
+    expect(await read({ chart: 'balance-trend' })).toMatchObject({ projection: null });
+  });
+
+  it('keeps excluded plans from filling the pending cap and skips the query with no eligible account', async () => {
+    settings({ dashboard: { widgets: [{ widgetId: 'balance-trend', config: { includeRecurring: true } }] } });
+    jest.mocked(getCombinedBalanceHistoryReport).mockResolvedValue([
+      {
+        date: '2026-05-14',
+        accountsBalance: 100,
+        cashBalance: 100,
+        realAssetsBalance: 0,
+        portfoliosBalance: 0,
+        venturesBalance: 0,
+        vehiclesBalance: 0,
+        loansBalance: 0,
+        totalBalance: 100,
+      },
+    ]);
+    const excluded = { id: 'excluded', status: 'active', accountCategory: 'cash', excludeFromStats: true };
+    jest
+      .mocked(getAccounts)
+      .mockResolvedValue([{ ...excluded, id: 'included', excludeFromStats: false }, excluded] as never);
+    const rows = [
+      ...Array.from({ length: 30 }, () => plannedExpense({ accountId: 'excluded', amount: 1000 })),
+      plannedExpense({ accountId: 'included', amount: 10 }),
+    ];
+    // Same contract as the service: an empty account list means no account filter.
+    jest
+      .mocked(getTransactions)
+      .mockImplementation((async ({ accountIds, limit }: { accountIds?: string[]; limit: number }) =>
+        rows.filter((row) => !accountIds?.length || accountIds.includes(row.accountId)).slice(0, limit)) as never);
+    jest
+      .mocked(getSubscriptionOccurrences)
+      .mockResolvedValue([{ ...recurringExpense({ accountId: 'any', refAmount: 5 }), accountId: null }] as never);
+
+    expect(await read({ chart: 'balance-trend' })).toMatchObject({
+      pendingPlanLimitReached: false,
+      projection: { projectedValue: 85, planCount: 2 },
+    });
+    expect(getTransactions).toHaveBeenCalledWith(
+      expect.objectContaining({ accountIds: ['included'], limit: 30, order: SORT_DIRECTIONS.asc }),
+    );
+
+    jest.mocked(getTransactions).mockClear();
+    jest.mocked(getAccounts).mockResolvedValue([excluded] as never);
+    expect(await read({ chart: 'balance-trend' })).toMatchObject({
+      pendingPlanLimitReached: false,
+      projection: { projectedValue: 95, planCount: 1 },
+    });
+    expect(getTransactions).not.toHaveBeenCalled();
   });
 
   it('uses the day before the chart for spikes and applies the saved thresholds and count', async () => {

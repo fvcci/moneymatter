@@ -4,27 +4,63 @@ import {
   type AccountModel,
   type RecordId,
   type PlannedSummaryEntry,
+  SORT_DIRECTIONS,
+  TRANSACTION_TYPES,
+  type TransactionModel,
 } from '@bt/shared/types';
+import { flushPromises, shallowMount } from '@vue/test-utils';
+import { addDays, format, startOfDay } from 'date-fns';
 import { type Ref, ref } from 'vue';
 
 const plannedEntries = ref<PlannedSummaryEntry[]>([]);
+const storeAccounts = ref<AccountModel[]>([]);
 
-vi.mock('@/api/transactions', () => ({ loadPlannedSummary: vi.fn() }));
+vi.mock('@/api/transactions', () => ({ loadPlannedSummary: vi.fn(), loadTransactions: vi.fn() }));
 vi.mock('@/composable/use-date-locale', () => ({ useDateLocale: () => ({ format: () => '' }) }));
 vi.mock('@/stores/user', () => ({ useUserStore: () => ({ isUserExists: ref(true) }) }));
-vi.mock('pinia', () => ({ storeToRefs: (store: unknown) => store }));
+vi.mock('pinia', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('pinia')>()),
+  storeToRefs: (store: unknown) => store,
+}));
+vi.mock('@/stores', () => ({
+  useAccountsStore: () => ({ accounts: storeAccounts }),
+  useCurrenciesStore: () => ({ baseCurrency: ref(undefined) }),
+}));
+vi.mock('@/composable', () => ({
+  useFormatCurrency: () => ({ formatBaseCurrency: String, getCurrencySymbol: () => '$' }),
+}));
+vi.mock('@/api/subscriptions', () => ({ loadSubscriptionOccurrences: vi.fn() }));
+vi.mock('@/services/stats', () => ({ loadCombinedBalanceTrendData: vi.fn() }));
+vi.mock('@/components/widgets/use-include-planned-config', () => ({
+  useScheduledConfig: () => ({ includePlanned: ref(true), includeRecurring: ref(true), isReady: ref(true) }),
+}));
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()),
+  useI18n: () => ({ t: (key: string) => key }),
+}));
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRouter: () => ({ push: vi.fn() }),
+}));
 vi.mock('@/composable/data-queries/user-settings', () => ({ useUserSettings: vi.fn() }));
-vi.mock('@tanstack/vue-query', () => ({
-  useQuery: () => ({
+vi.mock('@tanstack/vue-query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/vue-query')>()),
+  useQuery: vi.fn(() => ({
     data: plannedEntries,
     isFetching: ref(false),
     isFetched: ref(true),
     isError: ref(false),
     refetch: vi.fn(),
-  }),
+  })),
 }));
 
+import { loadSubscriptionOccurrences } from '@/api/subscriptions';
+import { loadTransactions } from '@/api/transactions';
+import { type BalanceProjection } from '@/components/widgets/balance-trend-projection';
+import BalanceTrend from '@/components/widgets/balance-trend.vue';
 import { useUserSettings } from '@/composable/data-queries/user-settings';
+import { loadCombinedBalanceTrendData } from '@/services/stats';
+import { QueryClient, VueQueryPlugin, useQuery } from '@tanstack/vue-query';
 
 import {
   aggregatePlannedSummary,
@@ -195,5 +231,135 @@ describe('selectProjectedTotalAccounts', () => {
       id('owned'),
       id('shared'),
     ]);
+  });
+
+  it('drops accounts excluded from stats only when asked for the stats scope', () => {
+    const accounts = [
+      buildAccount({ id: id('included'), excludeFromStats: false }),
+      buildAccount({ id: id('excluded'), excludeFromStats: true }),
+    ];
+
+    expect(selectProjectedTotalAccounts({ accounts }).map((account) => account.id)).toEqual([
+      id('included'),
+      id('excluded'),
+    ]);
+    expect(selectProjectedTotalAccounts({ accounts, statsOnly: true }).map((account) => account.id)).toEqual([
+      id('included'),
+    ]);
+  });
+});
+
+describe('balance trend pending plans', () => {
+  const included = buildAccount({ id: id('included'), excludeFromStats: false });
+  const excluded = buildAccount({ id: id('excluded'), excludeFromStats: true });
+  const today = startOfDay(new Date());
+
+  const plan = ({ accountId, refAmount }: { accountId: RecordId; refAmount: number }) =>
+    ({
+      accountId,
+      refAmount,
+      time: addDays(today, 1),
+      transactionType: TRANSACTION_TYPES.expense,
+      note: '',
+    }) as TransactionModel;
+
+  const mountTrend = async ({ accounts }: { accounts: AccountModel[] }) => {
+    storeAccounts.value = accounts;
+    const wrapper = shallowMount(BalanceTrend, {
+      props: { selectedPeriod: { from: today, to: addDays(today, 5) } },
+      global: {
+        plugins: [
+          [VueQueryPlugin, { queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }],
+        ],
+        mocks: { $t: (key: string) => key },
+        stubs: { 'i18n-t': true },
+      },
+    });
+    await flushPromises();
+    const projection = () => (wrapper.vm as unknown as { projection: BalanceProjection | null }).projection;
+    return { wrapper, projection };
+  };
+
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import('@tanstack/vue-query')>('@tanstack/vue-query');
+    vi.mocked(useQuery).mockImplementation(actual.useQuery as typeof useQuery);
+    vi.mocked(loadTransactions).mockReset().mockResolvedValue([]);
+    vi.mocked(loadCombinedBalanceTrendData).mockResolvedValue([
+      {
+        date: format(today, 'yyyy-MM-dd'),
+        cashBalance: 100,
+        realAssetsBalance: 0,
+        portfoliosBalance: 0,
+        venturesBalance: 0,
+        vehiclesBalance: 0,
+        loansBalance: 0,
+        totalBalance: 100,
+      },
+    ]);
+    vi.mocked(loadSubscriptionOccurrences).mockResolvedValue([
+      {
+        subscriptionId: id('rent'),
+        name: 'Rent',
+        date: format(addDays(today, 2), 'yyyy-MM-dd'),
+        dueDate: format(addDays(today, 2), 'yyyy-MM-dd'),
+        transactionType: TRANSACTION_TYPES.expense,
+        accountId: null,
+        categoryId: null,
+        amount: 5,
+        currencyCode: 'USD',
+        refAmount: 5,
+      },
+    ]);
+  });
+
+  it('requests the capped plans of eligible accounts only', async () => {
+    vi.mocked(loadTransactions).mockResolvedValue([plan({ accountId: included.id, refAmount: 10 })]);
+    const { wrapper, projection } = await mountTrend({ accounts: [excluded, included] });
+
+    expect(loadTransactions).toHaveBeenCalledTimes(1);
+    expect(loadTransactions).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isPlanned: true,
+        accountIds: [included.id],
+        limit: 30,
+        order: SORT_DIRECTIONS.asc,
+      }),
+    );
+    expect(projection()?.projectedValue).toBe(85);
+    wrapper.unmount();
+  });
+
+  it('skips the plans query without eligible accounts and keeps accountless recurring payments', async () => {
+    const { wrapper, projection } = await mountTrend({ accounts: [excluded] });
+
+    expect(loadTransactions).not.toHaveBeenCalled();
+    expect(projection()?.projectedValue).toBe(95);
+    wrapper.unmount();
+  });
+
+  it('reloads plans when eligibility changes and never projects the previous set', async () => {
+    vi.mocked(loadTransactions).mockResolvedValueOnce([plan({ accountId: included.id, refAmount: 10 })]);
+    const { wrapper, projection } = await mountTrend({ accounts: [included, excluded] });
+    expect(projection()?.projectedValue).toBe(85);
+
+    let resolvePlans!: (plans: TransactionModel[]) => void;
+    vi.mocked(loadTransactions).mockReturnValueOnce(new Promise((resolve) => (resolvePlans = resolve)));
+    storeAccounts.value = [included, { ...excluded, excludeFromStats: false }];
+    await flushPromises();
+
+    expect(loadTransactions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ accountIds: expect.arrayContaining([included.id, excluded.id]) }),
+    );
+    expect(projection()?.projectedValue).toBe(95);
+
+    resolvePlans([plan({ accountId: included.id, refAmount: 10 }), plan({ accountId: excluded.id, refAmount: 20 })]);
+    await flushPromises();
+    expect(projection()?.projectedValue).toBe(65);
+
+    storeAccounts.value = [excluded];
+    await flushPromises();
+    expect(loadTransactions).toHaveBeenCalledTimes(2);
+    expect(projection()?.projectedValue).toBe(95);
+    wrapper.unmount();
   });
 });

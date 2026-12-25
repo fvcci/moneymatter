@@ -701,19 +701,40 @@ const isPeriodEndCurrentOrFuture = computed(
   () => startOfDay(props.selectedPeriod.to).getTime() >= startOfDay(new Date()).getTime(),
 );
 
+// The plans endpoint spans every account the user owns, archived included, while the chart's
+// lines are built from the projected-total scope — a plan outside it would move the dashed
+// line without ever having moved the solid one, or take a place under the plans limit.
+const projectionAccountIds = computed(
+  () =>
+    new Set(
+      selectProjectedTotalAccounts({ accounts: accounts.value ?? [], statsOnly: true }).map((account) => account.id),
+    ),
+);
+const projectionAccountsKey = computed(() => [...projectionAccountIds.value].sort().join());
+
 const { data: pendingPlans, error: pendingPlansError } = useQuery({
-  queryKey: [...VUE_QUERY_CACHE_KEYS.widgetBalanceTrendPlanned, periodQueryKey, includePlanned],
+  queryKey: [...VUE_QUERY_CACHE_KEYS.widgetBalanceTrendPlanned, periodQueryKey, includePlanned, projectionAccountsKey],
   queryFn: () =>
     loadTransactions({
       isPlanned: true,
+      accountIds: [...projectionAccountIds.value],
       offset: 0,
       limit: PENDING_PLANS_LIMIT,
       order: SORT_DIRECTIONS.asc,
       to: endOfDay(props.selectedPeriod.to).toISOString(),
     }),
   staleTime: Infinity,
-  placeholderData: (prevData) => prevData,
-  enabled: computed(() => isScheduledConfigReady.value && includePlanned.value && isPeriodEndCurrentOrFuture.value),
+  // Plans loaded for another account set can miss rows of this one.
+  placeholderData: (prevData, prevQuery) =>
+    prevQuery?.queryKey.at(-1) === projectionAccountsKey.value ? prevData : undefined,
+  // The endpoint reads an empty account list as no filter, so no eligible account means no request.
+  enabled: computed(
+    () =>
+      isScheduledConfigReady.value &&
+      includePlanned.value &&
+      isPeriodEndCurrentOrFuture.value &&
+      projectionAccountIds.value.size > 0,
+  ),
 });
 
 const { data: recurringOccurrences, error: recurringOccurrencesError } = useQuery({
@@ -744,13 +765,6 @@ const isProjectionIncomplete = computed(
     isPeriodEndCurrentOrFuture.value &&
     ((includePlanned.value && !!pendingPlansError.value) ||
       (includeRecurring.value && !!recurringOccurrencesError.value)),
-);
-
-// The plans endpoint spans every account the user owns, archived included, while the chart's
-// lines are built from the projected-total scope — a plan outside it would move the dashed
-// line without ever having moved the solid one.
-const projectionAccountIds = computed(
-  () => new Set(selectProjectedTotalAccounts({ accounts: accounts.value ?? [] }).map((account) => account.id)),
 );
 
 const projection = computed<BalanceProjection | null>(() => {

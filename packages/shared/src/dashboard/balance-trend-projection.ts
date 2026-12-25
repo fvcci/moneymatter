@@ -18,15 +18,23 @@ export const PENDING_PLANS_LIMIT = 30;
 /**
  * Keeps active cash accounts only (no vehicles, no loans). A projection
  * must cover the same accounts as the total it sits beside, or the two figures describe
- * different sets.
+ * different sets. Pass `statsOnly` when that total comes from balance history, which leaves
+ * out accounts flagged `excludeFromStats`.
  */
-export const selectProjectedTotalAccounts = <T extends Pick<AccountModel, 'status' | 'accountCategory'>>({
+export const selectProjectedTotalAccounts = <
+  T extends Pick<AccountModel, 'status' | 'accountCategory' | 'excludeFromStats'>,
+>({
   accounts,
+  statsOnly = false,
 }: {
   accounts: T[];
+  statsOnly?: boolean;
 }): T[] =>
   accounts.filter(
-    (account) => account.status !== ACCOUNT_STATUSES.archived && isCashCategory({ category: account.accountCategory }),
+    (account) =>
+      account.status !== ACCOUNT_STATUSES.archived &&
+      isCashCategory({ category: account.accountCategory }) &&
+      !(statsOnly && account.excludeFromStats),
   );
 
 export interface ProjectionPlanInput {

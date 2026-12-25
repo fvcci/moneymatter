@@ -82,11 +82,14 @@ export async function getBalanceTrendChart({
 
   const horizon = addUtcDays({ date: today, days: MAX_SUBSCRIPTION_OCCURRENCES_RANGE_DAYS - 1 });
   const recurringThrough = to < horizon ? to : horizon;
-  const [accounts, pending, occurrences] = await Promise.all([
-    getAccounts({ userId }),
-    includePlanned
+  const accounts = await getAccounts({ userId });
+  const accountIds = new Set(selectProjectedTotalAccounts({ accounts, statsOnly: true }).map((account) => account.id));
+  const [pending, occurrences] = await Promise.all([
+    // `getTransactions` reads an empty account list as no filter, so no eligible account means no query.
+    includePlanned && accountIds.size > 0
       ? getTransactions({
           userId,
+          accountIds: [...accountIds],
           isPlanned: true,
           from: 0,
           limit: PENDING_PLANS_LIMIT,
@@ -106,7 +109,7 @@ export async function getBalanceTrendChart({
   ]);
   // Map instants to the user's calendar before the shared widget math groups plans by local day.
   const plans = buildProjectionPlans({
-    accountIds: new Set(selectProjectedTotalAccounts({ accounts }).map((account) => account.id)),
+    accountIds,
     includePlanned,
     includeRecurring,
     pendingPlans: pending.map((tx) => ({
