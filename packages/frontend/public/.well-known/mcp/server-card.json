@@ -252,6 +252,11 @@
       "description": "Get running totals of expenses, income or savings by month for a period, next to the period of the same length right before it, plus the percent change, in the base currency."
     },
     {
+      "name": "get_dashboard_chart",
+      "toolset": "core",
+      "description": "Read dashboard figures and projections in base currency with saved widget settings or defaults."
+    },
+    {
       "name": "get_earliest_transaction_date",
       "toolset": "core",
       "description": "Get the date (YYYY-MM-DD) of the first transaction on record, or null when there are none."
@@ -285,6 +290,11 @@
       "name": "get_pivot_report",
       "toolset": "core",
       "description": "Cross-tab spending or income: rows by category, subcategory, payee or tag against time columns (yearly, quarterly, monthly, weekly), with row and column totals, in the base currency."
+    },
+    {
+      "name": "get_preferences",
+      "toolset": "core",
+      "description": "Read dashboard display and bank sync preferences."
     },
     {
       "name": "get_refund_links",
@@ -390,6 +400,11 @@
       "name": "update_payee",
       "toolset": "core",
       "description": "Update a Payee. Requires finance:write scope."
+    },
+    {
+      "name": "update_preferences",
+      "toolset": "core",
+      "description": "Patch display or bank sync. Requires finance:write scope."
     },
     {
       "name": "update_tag",

@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 import { ROUTES_NAMES } from '@/routes/constants';
 import IncludeScheduledMenuItems from '@/components/widgets/components/include-scheduled-menu-items.vue';
 import { useScheduledConfig, useWidgetConfigFlag } from '@/components/widgets/use-include-planned-config';
-import { format, isFuture, isSameMonth, parseISO } from 'date-fns';
+import { format, isFuture, isSameMonth } from 'date-fns';
 import { ArrowDownRightIcon, ArrowUpRightIcon, InfoIcon, WalletIcon } from '@lucide/vue';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -29,7 +29,7 @@ import EmptyState from '../components/empty-state.vue';
 import ErrorState from '../components/error-state.vue';
 import CashFlowSkeleton from '../skeletons/cash-flow-skeleton.vue';
 import WidgetWrapper from '../components/widget-wrapper.vue';
-import { buildSavingsRateLine, computeSavingsRate } from './helpers';
+import { buildSavingsRateLine, computeSavingsRate, computeTrendBuckets } from './helpers';
 import ProjectedCashFlow from './projected-cash-flow.vue';
 import { useDashboardWidgetSize } from '../dashboard-widget-context';
 import { useCashFlowData } from './use-cash-flow-data';
@@ -118,27 +118,8 @@ const periodLabel = computed(() => {
 const isPositiveFlow = computed(() => netFlow.value >= 0);
 
 const trendBuckets = computed(() => {
-  const apiPeriods = unionPeriods.value;
-
-  // Past periods come from the union response; the current period uses currentTotals.
-  if (!apiPeriods.length && !hasCurrentData.value) return [];
-
-  return trendPeriods.value.map((bucket) => {
-    if (bucket.isCurrent) {
-      return { ...bucket, income: income.value, netFlow: netFlow.value };
-    }
-
-    const totals = { income: 0, netFlow: 0 };
-    for (const ap of apiPeriods) {
-      const apStart = parseISO(ap.periodStart);
-      if (apStart >= bucket.from && apStart <= bucket.to) {
-        totals.income += ap.income;
-        totals.netFlow += ap.netFlow;
-      }
-    }
-
-    return { ...bucket, ...totals };
-  });
+  if (!unionPeriods.value.length && !hasCurrentData.value) return [];
+  return computeTrendBuckets({ windows: trendPeriods.value, periods: unionPeriods.value, posted: currentTotals.value });
 });
 
 const savingsLine = computed(() =>

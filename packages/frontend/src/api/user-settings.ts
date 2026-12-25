@@ -5,6 +5,7 @@ import type {
   CategoryOrder,
   ColorThemeSettings,
   DashboardDensity,
+  DashboardWidgetConfig,
   FireSettings,
   FireSettingsSnapshot,
   PAYMENT_TYPES,
@@ -19,21 +20,7 @@ import type {
   UnrealizedLossAlertsSettings,
 } from '@bt/shared/types';
 
-export interface DashboardWidgetConfig {
-  /** The widget type, a `WIDGET_REGISTRY` key. */
-  widgetId: string;
-  /** This widget on the dashboard; a type can appear more than once. */
-  id: string;
-  colSpan?: number;
-  rowSpan?: number;
-  x?: number;
-  y?: number;
-  w?: number;
-  h?: number;
-  config?: Record<string, unknown>;
-}
-
-export type PlacedDashboardWidget = DashboardWidgetConfig & { x: number; y: number; w: number; h: number };
+export type { DashboardWidgetConfig, PlacedDashboardWidget } from '@bt/shared/types';
 
 /** Widgets saved before widget ids existed, or by shipped iOS builds, have no `id`. */
 export type StoredDashboardWidget = Omit<DashboardWidgetConfig, 'id'> & { id?: string };

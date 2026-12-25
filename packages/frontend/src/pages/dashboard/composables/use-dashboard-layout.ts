@@ -30,7 +30,8 @@ const toSnapshotWidgets = ({ widgets }: { widgets: StoredDashboardWidget[] }) =>
   }).map(toStoredWidget);
 
 export function useDashboardLayout() {
-  const { data: settings, patchAsync } = useUserSettings();
+  // An agent can change display preferences while this tab is in the background.
+  const { data: settings, patchAsync } = useUserSettings({ refetchOnWindowFocus: 'always', refetchOnMount: 'always' });
 
   const cachedLayout = useLocalStorage<StoredDashboardWidget[]>('dashboard-layout', DEFAULT_DASHBOARD_LAYOUT);
   const cachedWidgets = Array.isArray(cachedLayout.value) ? cachedLayout.value : DEFAULT_DASHBOARD_LAYOUT;

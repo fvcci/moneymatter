@@ -120,6 +120,29 @@ export const DASHBOARD_WIDGET_MAX_H = 48;
 export const DASHBOARD_DENSITIES = ['tight', 'compact', 'standard'] as const;
 export type DashboardDensity = (typeof DASHBOARD_DENSITIES)[number];
 
+export interface DashboardWidgetConfig {
+  /** The widget type, a `WIDGET_REGISTRY` key. */
+  widgetId: string;
+  /** This widget on the dashboard; a type can appear more than once. */
+  id: string;
+  colSpan?: number;
+  rowSpan?: number;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  config?: Record<string, unknown>;
+}
+
+export type PlacedDashboardWidget = DashboardWidgetConfig & { x: number; y: number; w: number; h: number };
+
+export const DEFAULT_DASHBOARD_LAYOUT: PlacedDashboardWidget[] = [
+  { widgetId: 'balance-trend', id: 'balance-trend', x: 0, y: 0, w: 8, h: 6 },
+  { widgetId: 'latest-records', id: 'latest-records', x: 8, y: 0, w: 4, h: 12 },
+  { widgetId: 'subscriptions-overview', id: 'subscriptions-overview', x: 0, y: 6, w: 4, h: 6 },
+  { widgetId: 'spending-categories', id: 'spending-categories', x: 4, y: 6, w: 4, h: 6 },
+];
+
 /** `widgetId` names the widget type and `id` the instance; a missing `id` becomes `widgetId`, or `widgetId-2`, `-3`… once taken. */
 export const assignDashboardWidgetIds = <T extends { widgetId: string; id?: string }>({
   widgets,
