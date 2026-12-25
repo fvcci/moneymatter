@@ -4,7 +4,7 @@ import { ChartTooltipRow } from '@/components/common/charts/chart-tooltip';
 import { type RecordId, TRANSACTION_TRANSFER_NATURE } from '@bt/shared/types';
 import { createTestingPinia } from '@pinia/testing';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
-import { buildSystemExpenseTransaction } from '@tests/mocks';
+import { buildSystemExpenseTransaction, buildSystemIncomeTransaction } from '@tests/mocks';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { computed, reactive, ref } from 'vue';
@@ -704,6 +704,52 @@ describe('Spending Pace category exclusions', () => {
     expect(wrapper.text()).not.toContain('Gross charge');
     expect(wrapper.text()).not.toContain('dashboard.widgets.spendingPace.tooltip.spikeFrom');
     expect(wrapper.findAllComponents(ChartTooltipRow).some((row) => row.props('value')?.includes('30'))).toBe(true);
+    wrapper.unmount();
+  });
+
+  it.each([
+    { reason: 'a refund link', flags: { refundLinked: true } },
+    { reason: 'a refunded amount', flags: { refundedAmount: 70 } },
+  ])('hides the breakdown with refund evidence from $reason even when gross spending matches', async ({ flags }) => {
+    // A 70 refund and 70 in uncategorized spending leave the daily total equal to the gross purchase.
+    mockSpikeDay(100);
+    vi.mocked(loadTransactions).mockResolvedValue([
+      buildSystemExpenseTransaction({ amount: 100, refAmount: 100, note: 'Gross purchase', ...flags }),
+    ]);
+    const { wrapper } = mountWidget();
+    await hoverSpike(wrapper);
+    expect(wrapper.text()).not.toContain('Gross purchase');
+    expect(wrapper.text()).not.toContain('dashboard.widgets.spendingPace.tooltip.spikeFrom');
+    expect(wrapper.findAllComponents(ChartTooltipRow).some((row) => row.props('value')?.includes('100'))).toBe(true);
+    expect(loadTransactions).toHaveBeenCalledWith(expect.objectContaining({ includeRefundedAmount: true }));
+    wrapper.unmount();
+  });
+
+  it('detects a refund posted on the spike day for an older purchase', async () => {
+    mockSpikeDay(100);
+    const purchase = buildSystemExpenseTransaction({ amount: 100, refAmount: 100, note: 'Current purchase' });
+    const refund = buildSystemIncomeTransaction({ amount: 70, refAmount: 70, refundLinked: true });
+    vi.mocked(loadTransactions).mockImplementation(async ({ transactionType }) =>
+      [purchase, refund].filter((row) => !transactionType || row.transactionType === transactionType),
+    );
+    const { wrapper } = mountWidget();
+    await hoverSpike(wrapper);
+    expect(loadTransactions).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).not.toContain('dashboard.widgets.spendingPace.tooltip.spikeFrom');
+    expect(wrapper.findAllComponents(ChartTooltipRow).some((row) => row.props('value')?.includes('100'))).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('ignores ordinary income and keeps a purchase with zero refunded amount', async () => {
+    mockSpikeDay(100);
+    vi.mocked(loadTransactions).mockResolvedValue([
+      buildSystemIncomeTransaction({ amount: 200, refAmount: 200, note: 'Ordinary income' }),
+      buildSystemExpenseTransaction({ amount: 100, refAmount: 100, refundedAmount: 0, note: 'Current purchase' }),
+    ]);
+    const { wrapper } = mountWidget();
+    await hoverSpike(wrapper);
+    expect(wrapper.text()).toContain('Current purchase');
+    expect(wrapper.text()).not.toContain('Ordinary income');
     wrapper.unmount();
   });
 

@@ -374,8 +374,8 @@ const { data: spikeDetails, error: spikeError } = useQuery({
       const page = await loadTransactions({
         from,
         to,
-        transactionType: TRANSACTION_TYPES.expense,
         statsOnly: true,
+        includeRefundedAmount: true,
         isPlanned: false,
         sortBy: TRANSACTION_SORT_FIELD.refAmount,
         order: SORT_DIRECTIONS.desc,
@@ -385,6 +385,11 @@ const { data: spikeDetails, error: spikeError } = useQuery({
       signal.throwIfAborted();
 
       for (const transaction of page) {
+        // A refund for an older purchase can appear only as income on this day.
+        // Unlisted spending can offset the refund and make the gross total look correct.
+        if (transaction.refundLinked || (transaction.refundedAmount ?? 0) > 0) return null;
+        if (transaction.transactionType !== TRANSACTION_TYPES.expense) continue;
+
         const visible = hidden.size
           ? getTransactionLegs({ transaction }).filter((leg) => !hidden.has(leg.categoryId) && leg.refAmount !== 0)
           : [transaction];
