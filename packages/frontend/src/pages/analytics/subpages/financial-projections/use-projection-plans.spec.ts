@@ -216,7 +216,15 @@ describe('useProjectionPlans', () => {
     expect(await save({ plan: renamedA, original: a })).toBe('conflict');
     expect(await remove({ original: a })).toBe('ok');
     expect(plans.value).toEqual([b]);
-    expect(patchUserSettings).not.toHaveBeenCalled();
+    expect(patchUserSettings).toHaveBeenCalledExactlyOnceWith({ projectionPlans: [b], expectedProjectionPlans: [b] });
+  });
+
+  it.each(WRITES)('does not report success for $write based on a stale matching read', async ({ run, result }) => {
+    const composable = await mountPlans({ plans: [a, b] });
+    vi.mocked(getUserSettings).mockResolvedValueOnce({ locale: 'en', projectionPlans: result });
+
+    expect(await run(composable)).toBe('conflict');
+    expect(stored.projectionPlans).toEqual([a, b]);
   });
 
   it.each(WRITES)('refuses $write when another device saves after the fetch, and shows its plans', async ({ run }) => {
@@ -248,7 +256,8 @@ describe('useProjectionPlans', () => {
 
     expect(await run(composable)).toBe('ok');
 
-    expect(patchUserSettings).toHaveBeenCalledTimes(1);
+    expect(patchUserSettings).toHaveBeenCalledTimes(2);
+    expect(patchUserSettings).toHaveBeenLastCalledWith({ projectionPlans: result, expectedProjectionPlans: result });
     expect(stored.projectionPlans).toEqual(result);
     expect(composable.plans.value).toEqual(result);
     expect(addErrorNotification).not.toHaveBeenCalled();
@@ -310,7 +319,8 @@ describe('useProjectionPlans', () => {
 
       expect(await run(composable)).toBe('error');
       expect(await run(composable)).toBe('ok');
-      expect(patchUserSettings).toHaveBeenCalledTimes(1);
+      expect(patchUserSettings).toHaveBeenCalledTimes(2);
+      expect(patchUserSettings).toHaveBeenLastCalledWith({ projectionPlans: result, expectedProjectionPlans: result });
       expect(composable.plans.value).toEqual(result);
     },
   );

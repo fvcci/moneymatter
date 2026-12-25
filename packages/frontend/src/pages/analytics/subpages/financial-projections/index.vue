@@ -276,8 +276,10 @@ const COMPARE_WITH_ORIGINAL = 'original';
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
-const { addNotification, removeNotification, addErrorNotification } = useNotificationCenter();
-const PLAN_NOTIFICATION_ID = 'projection-plan-success';
+const { addNotification, removeNotification } = useNotificationCenter();
+const PLAN_NOTIFICATION_ID = 'projection-plan';
+const notifyPlanError = (text: string) =>
+  addNotification({ id: PLAN_NOTIFICATION_ID, type: NotificationType.error, text });
 const { baseCurrency } = storeToRefs(useCurrenciesStore());
 
 const {
@@ -507,7 +509,7 @@ const selectPlan = ({ plan }: { plan: ProjectionPlan | null }) => {
 const createPlan = () => {
   if (isSeedError.value) {
     refetchSeed();
-    addErrorNotification(t('analytics.projections.errors.seed'));
+    notifyPlanError(t('analytics.projections.errors.seed'));
     return;
   }
   confirmDiscard({ action: openNewPlan });
@@ -524,11 +526,14 @@ const revert = () => {
 };
 
 const reportFailure = ({ result }: { result: 'conflict' | 'limit' | 'error' }) => {
-  if (result === 'conflict') addErrorNotification(t('analytics.projections.errors.conflict'));
+  if (result === 'conflict') notifyPlanError(t('analytics.projections.errors.conflict'));
   else if (result === 'limit') {
-    addErrorNotification(t('analytics.projections.errors.limit', { max: MAX_PROJECTION_PLANS }));
-  } else addErrorNotification(t('common.errors.settingsSaveFailed'));
+    notifyPlanError(t('analytics.projections.errors.limit', { max: MAX_PROJECTION_PLANS }));
+  } else notifyPlanError(t('common.errors.settingsSaveFailed'));
 };
+
+// Reuse a copy's identity if both its save reply and its confirmation were lost.
+let unconfirmedCopy: { source: ProjectionPlan; id: string; name: string } | null = null;
 
 const submit = async ({ id, name, expected }: { id: string; name: string; expected: ProjectionPlan | null }) => {
   if (!draft.value || !isValid.value || isSaving.value) return;
@@ -543,6 +548,7 @@ const submit = async ({ id, name, expected }: { id: string; name: string; expect
   };
 
   const result = await persistPlan({ plan, original: expected });
+  unconfirmedCopy = result === 'error' && id !== submitted.id ? { source: submitted, id, name } : null;
   if (result !== 'ok') {
     reportFailure({ result });
     return;
@@ -566,11 +572,16 @@ const save = () => {
 
 const saveAsNew = () => {
   if (!draft.value) return;
-  submit({ id: randomId(), name: uniqueName({ name: draft.value.name.trim() }), expected: null });
+  const retry = unconfirmedCopy && isEqual(unconfirmedCopy.source, draft.value) ? unconfirmedCopy : null;
+  submit({
+    id: retry?.id ?? randomId(),
+    name: retry?.name ?? uniqueName({ name: draft.value.name.trim() }),
+    expected: null,
+  });
 };
 
 const isDeleteOpen = ref(false);
-// On phones a recent save confirmation can cover the bottom sheet's actions.
+// On phones a recent notification can cover the bottom sheet's actions.
 watch([isDiscardOpen, isDeleteOpen], ([discard, remove]) => {
   if (discard || remove) removeNotification(PLAN_NOTIFICATION_ID);
 });

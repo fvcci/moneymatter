@@ -18,9 +18,10 @@ import { RouterView, createMemoryHistory, createRouter } from 'vue-router';
 
 import FinancialProjections from './index.vue';
 
-const { addNotification, addErrorNotification } = vi.hoisted(() => ({
+const { addNotification, addErrorNotification, removeNotification } = vi.hoisted(() => ({
   addNotification: vi.fn(),
   addErrorNotification: vi.fn(),
+  removeNotification: vi.fn(),
 }));
 
 // No `importOriginal`: the real module imports the stores, which read this mock before it is ready.
@@ -35,7 +36,7 @@ vi.mock('@/api/stats', async (importOriginal) => ({
 }));
 vi.mock('@/components/notification-center', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/components/notification-center')>()),
-  useNotificationCenter: () => ({ addNotification, addErrorNotification, removeNotification: vi.fn() }),
+  useNotificationCenter: () => ({ addNotification, addErrorNotification, removeNotification }),
 }));
 
 // jsdom ships neither; tooltips read hover capability and reka-ui primitives observe sizes.
@@ -339,7 +340,7 @@ describe('financial projections page', () => {
     await button({ wrapper, text: SAVE }).trigger('click');
     await vi.waitFor(() =>
       expect(addNotification).toHaveBeenCalledExactlyOnceWith({
-        id: 'projection-plan-success',
+        id: 'projection-plan',
         type: NotificationType.success,
         text: 'analytics.projections.saved',
       }),
@@ -352,18 +353,37 @@ describe('financial projections page', () => {
     expect(isDisabled({ wrapper, text: SAVE })).toBe(true);
   });
 
-  it('saves edits as a copy, opens the copy and keeps the original plan', async () => {
+  it.each([false, true])('saves a single copy and keeps the original, lost reply and read: %s', async (offline) => {
     const { wrapper, router } = await mountPage();
     await field({ wrapper, label: INCOME }).setValue('70000');
 
-    await wrapper.get('button[aria-label="analytics.projections.actions.more"]').trigger('click');
-    await flushPromises();
-    // The menu is portaled to the body, outside the wrapper.
-    const copyItem = new DOMWrapper(document.body)
-      .findAll('[role="menuitem"]')
-      .find((item) => item.text() === 'analytics.projections.actions.saveAsNew')!;
-    await copyItem.trigger('click');
-    await vi.waitFor(() => expect(addNotification).toHaveBeenCalledTimes(1));
+    const saveCopy = async () => {
+      await wrapper.get('button[aria-label="analytics.projections.actions.more"]').trigger('click');
+      await flushPromises();
+      // The menu is portaled to the body, outside the wrapper.
+      const copyItem = new DOMWrapper(document.body)
+        .findAll('[role="menuitem"]')
+        .find((item) => item.text() === 'analytics.projections.actions.saveAsNew')!;
+      await copyItem.trigger('click');
+    };
+
+    if (offline) {
+      vi.mocked(patchUserSettings).mockImplementationOnce(async (patch) => {
+        applyPatch({ patch });
+        vi.mocked(getUserSettings).mockRejectedValueOnce(new NetworkError('offline'));
+        throw new NetworkError('Response lost');
+      });
+      await saveCopy();
+      await vi.waitFor(() =>
+        expect(addNotification).toHaveBeenCalledWith(expect.objectContaining({ type: NotificationType.error })),
+      );
+      await flushPromises();
+      expect(stored.projectionPlans).toHaveLength(2);
+    }
+    await saveCopy();
+    await vi.waitFor(() =>
+      expect(addNotification).toHaveBeenCalledWith(expect.objectContaining({ type: NotificationType.success })),
+    );
     await flushPromises();
 
     const [original, copy] = stored.projectionPlans!;
@@ -383,7 +403,11 @@ describe('financial projections page', () => {
     await field({ wrapper, label: NAME }).setValue('My edit');
     await button({ wrapper, text: SAVE }).trigger('click');
     await vi.waitFor(() =>
-      expect(addErrorNotification).toHaveBeenCalledExactlyOnceWith('analytics.projections.errors.conflict'),
+      expect(addNotification).toHaveBeenCalledExactlyOnceWith({
+        id: 'projection-plan',
+        type: NotificationType.error,
+        text: 'analytics.projections.errors.conflict',
+      }),
     );
     await flushPromises();
 
@@ -391,6 +415,10 @@ describe('financial projections page', () => {
     expect(stored.projectionPlans).toEqual([changedElsewhere]);
     expect(wrapper.text()).toContain('analytics.projections.notices.outdated');
     expect(field({ wrapper, label: NAME }).element.value).toBe('My edit');
+
+    expect(addErrorNotification).not.toHaveBeenCalled();
+    await button({ wrapper, text: 'analytics.projections.actions.revert' }).trigger('click');
+    expect(removeNotification).toHaveBeenCalledWith('projection-plan');
   });
 
   it('shows only the conflict notice when another device saves right before the patch, and keeps the edits', async () => {
@@ -404,10 +432,16 @@ describe('financial projections page', () => {
     });
 
     await button({ wrapper, text: SAVE }).trigger('click');
-    await vi.waitFor(() => expect(addErrorNotification).toHaveBeenCalled());
+    await vi.waitFor(() =>
+      expect(addNotification).toHaveBeenCalledWith(expect.objectContaining({ type: NotificationType.error })),
+    );
     await flushPromises();
 
-    expect(addErrorNotification).toHaveBeenCalledExactlyOnceWith('analytics.projections.errors.conflict');
+    expect(addNotification).toHaveBeenCalledExactlyOnceWith({
+      id: 'projection-plan',
+      type: NotificationType.error,
+      text: 'analytics.projections.errors.conflict',
+    });
     expect(patchUserSettings).toHaveBeenCalledTimes(1);
     expect(stored.projectionPlans).toEqual([changedElsewhere]);
     expect(wrapper.text()).toContain('analytics.projections.notices.outdated');
@@ -425,7 +459,7 @@ describe('financial projections page', () => {
     await button({ wrapper, text: SAVE }).trigger('click');
     await vi.waitFor(() =>
       expect(addNotification).toHaveBeenCalledExactlyOnceWith({
-        id: 'projection-plan-success',
+        id: 'projection-plan',
         type: NotificationType.success,
         text: 'analytics.projections.saved',
       }),

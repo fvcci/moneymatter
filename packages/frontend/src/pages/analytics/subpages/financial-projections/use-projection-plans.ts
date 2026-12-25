@@ -40,7 +40,18 @@ export const useProjectionPlans = () => {
     return latestSettings.projectionPlans ?? [];
   };
 
-  /** The response can be lost after the server stored the change, so the stored plans decide the result. */
+  // A settings read may be cached. A matching list still needs the server's locked comparison.
+  const confirmPlans = async ({ latest }: { latest: ProjectionPlan[] }): Promise<ProjectionPlanResult> => {
+    try {
+      await patchAsync({ projectionPlans: latest, expectedProjectionPlans: latest });
+      return 'ok';
+    } catch (error) {
+      if (isApiErrorWithCode(error, API_ERROR_CODES.conflict)) return 'conflict';
+      throw error;
+    }
+  };
+
+  /** A response can be lost after the server stored the change. Never reapply the edit blindly. */
   const resolveFailedPatch = async ({
     error,
     change,
@@ -52,7 +63,7 @@ export const useProjectionPlans = () => {
 
     if (isApiErrorWithCode(error, API_ERROR_CODES.conflict)) return 'conflict';
     if (!latest) throw error;
-    if (change.isApplied({ latest })) return 'ok';
+    if (change.isApplied({ latest })) return confirmPlans({ latest });
 
     const next = change.apply({ latest });
     if (typeof next === 'string') return next;
@@ -65,7 +76,7 @@ export const useProjectionPlans = () => {
     mutationFn: async ({ change }: { change: PlansChange }): Promise<ProjectionPlanResult> => {
       const latest = await fetchLatest();
       // On retry, both the original reply and the read that tried to confirm it may have been lost.
-      if (change.isApplied({ latest })) return 'ok';
+      if (change.isApplied({ latest })) return confirmPlans({ latest });
       const next = change.apply({ latest });
       if (typeof next === 'string') return next;
 
