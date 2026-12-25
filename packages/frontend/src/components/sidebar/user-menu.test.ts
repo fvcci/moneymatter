@@ -63,7 +63,7 @@ describe('UserMenu account label', () => {
       label: 'login@example.com',
       initial: 'L',
     },
-    { name: 'whole first character', user: buildUser({ firstName: '🦊 Robin' }), label: '🦊 Robin', initial: '🦊' },
+    { name: 'whole first character', user: buildUser({ firstName: '🇨🇦 Robin' }), label: '🇨🇦 Robin', initial: '🇨🇦' },
   ])('shows the $name in both modes', ({ user, label, initial }) => {
     const expanded = mountMenu({ user, compact: false });
     expect(expanded.label()).toBe(label);

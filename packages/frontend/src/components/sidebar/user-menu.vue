@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { config } from '@/common/config';
+import { toGraphemes } from '@/common/utils/monogram-initials';
 import RedditIcon from '@/components/common/icons/reddit-icon.vue';
 import UiButton from '@/components/lib/ui/button/Button.vue';
 import * as Popover from '@/components/lib/ui/popover';
@@ -21,8 +22,7 @@ const { user } = storeToRefs(useUserStore());
 const accountLabel = computed(
   () => user.value?.firstName?.trim() || user.value?.username?.trim() || user.value?.email || '',
 );
-// Spreading splits by code point, so a name that starts with an emoji keeps it whole.
-const accountInitial = computed(() => [...accountLabel.value][0]?.toUpperCase() || '?');
+const accountInitial = computed(() => toGraphemes({ value: accountLabel.value })[0]?.toUpperCase() || '?');
 const logoutHandler = useLogout();
 const isOpen = ref(false);
 const availableUpdate = useAvailableUpdate();
