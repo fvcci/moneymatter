@@ -197,7 +197,6 @@ describe('useProjectionPlans', () => {
   it.each([
     { change: 'renamed', latest: [{ ...a, name: 'Edited elsewhere' }, b] },
     { change: 'given a flow', latest: [buildPlan({ id: 'a', flows: [FLOW] }), b] },
-    { change: 'deleted', latest: [b] },
   ])('refuses to save or delete a plan $change in another tab and shows the stored plans', async ({ latest }) => {
     const { plans, save, remove } = await mountPlans({ plans: [a, b] });
     stored = { ...stored, projectionPlans: latest };
@@ -208,6 +207,16 @@ describe('useProjectionPlans', () => {
 
     expect(patchUserSettings).not.toHaveBeenCalled();
     expect(stored.projectionPlans).toEqual(latest);
+  });
+
+  it('does not restore a deleted plan and treats a second delete as already complete', async () => {
+    const { plans, save, remove } = await mountPlans({ plans: [a, b] });
+    stored = { ...stored, projectionPlans: [b] };
+
+    expect(await save({ plan: renamedA, original: a })).toBe('conflict');
+    expect(await remove({ original: a })).toBe('ok');
+    expect(plans.value).toEqual([b]);
+    expect(patchUserSettings).not.toHaveBeenCalled();
   });
 
   it.each(WRITES)('refuses $write when another device saves after the fetch, and shows its plans', async ({ run }) => {
@@ -290,6 +299,21 @@ describe('useProjectionPlans', () => {
       expect.objectContaining({ error: expect.objectContaining({ message: 'Response lost' }) }),
     );
   });
+
+  it.each(WRITES)(
+    'confirms $write on retry after losing both the reply and the confirming read',
+    async ({ run, result }) => {
+      const composable = await mountPlans({ plans: [a, b] });
+      loseNextPatchResponse({
+        onStored: () => vi.mocked(getUserSettings).mockRejectedValueOnce(new NetworkError('offline')),
+      });
+
+      expect(await run(composable)).toBe('error');
+      expect(await run(composable)).toBe('ok');
+      expect(patchUserSettings).toHaveBeenCalledTimes(1);
+      expect(composable.plans.value).toEqual(result);
+    },
+  );
 
   it('refuses a new plan whose id is already stored', async () => {
     const { save } = await mountPlans({ plans: [a] });

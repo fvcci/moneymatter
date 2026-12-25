@@ -64,6 +64,8 @@ export const useProjectionPlans = () => {
     scope: { id: 'projection-plans' },
     mutationFn: async ({ change }: { change: PlansChange }): Promise<ProjectionPlanResult> => {
       const latest = await fetchLatest();
+      // On retry, both the original reply and the read that tried to confirm it may have been lost.
+      if (change.isApplied({ latest })) return 'ok';
       const next = change.apply({ latest });
       if (typeof next === 'string') return next;
 

@@ -494,7 +494,7 @@
         "invalid": "Fix this to update the forecast"
       },
       "errors": {
-        "conflict": "This plan was changed or deleted elsewhere, so your change wasn't applied. Check the latest version and try again.",
+        "conflict": "Your saved plans changed in another tab or on another device, so your change wasn't applied. Review them and try again.",
         "limit": "You can save up to {max} plans. Delete one to save another.",
         "seed": "Couldn't load your balances and cash flow for a new plan. We're loading them again, so try in a moment."
       },
