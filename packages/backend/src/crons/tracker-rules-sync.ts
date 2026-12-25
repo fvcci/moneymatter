@@ -1,4 +1,5 @@
 import { TRACKER_STATUSES } from '@bt/shared/types';
+import { isSelfHost } from '@config/is-self-host';
 import { logger } from '@js/utils';
 import Trackers from '@models/trackers.model';
 import { syncTrackerRules } from '@services/trackers/rules/sync-tracker-rules';
@@ -7,13 +8,13 @@ import { Op } from 'sequelize';
 import { createScheduledSync } from './lib/create-scheduled-sync';
 import { trackerNotLongEndedWhere, trackerOwnerActiveWhere } from './lib/tracker-owner-active-where';
 
-/** Keeps rule-based trackers fresh for widgets between page visits, for owners who signed in recently. */
+/** Keeps rule-based trackers fresh for widgets between page visits. Only cloud requires recent owner activity. */
 export const runTrackerRulesSyncCron = async ({ now = new Date() }: { now?: Date } = {}) => {
   const trackers = await Trackers.findAll({
     where: {
       rulesEnabled: true,
       status: { [Op.ne]: TRACKER_STATUSES.archived },
-      [Op.and]: [trackerNotLongEndedWhere({ now }), trackerOwnerActiveWhere({ now })],
+      [Op.and]: [trackerNotLongEndedWhere({ now }), ...(isSelfHost() ? [] : [trackerOwnerActiveWhere({ now })])],
     },
     attributes: ['id'],
   });
