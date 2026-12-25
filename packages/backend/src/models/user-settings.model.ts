@@ -28,6 +28,8 @@ import {
   type FireSettingsSnapshot,
   MAX_AI_CONNECTIONS,
   MAX_CATEGORY_MAPPING_PRESETS,
+  MAX_PROJECTION_FLOWS,
+  MAX_PROJECTION_PLANS,
   MAX_SAVED_TRANSACTION_VIEWS,
   type MutuallyAssignable,
   type NotificationPreferences,
@@ -35,6 +37,13 @@ import {
   PIVOT_GRANULARITIES,
   PIVOT_MEASURES,
   PIVOT_ROW_DIMENSIONS,
+  PROJECTION_CURRENCY_PATTERN,
+  PROJECTION_FLOW_KINDS,
+  PROJECTION_ID_MAX_LENGTH,
+  PROJECTION_LIMITS,
+  PROJECTION_NAME_MAX_LENGTH,
+  PROJECTION_RETIREMENT_AGE,
+  type ProjectionPlan,
   RecordId,
   SAVED_PIVOT_VIEW_NAME_MAX_LENGTH,
   SAVED_TRANSACTION_VIEW_NAME_MAX_LENGTH,
@@ -474,6 +483,92 @@ const ZodFireSettingsSnapshotSchema = z.object({
   fire: ZodFireSettingsSchema,
 });
 
+const projectionRange = ({ key }: { key: keyof typeof PROJECTION_LIMITS }) =>
+  z.number().min(PROJECTION_LIMITS[key].min).max(PROJECTION_LIMITS[key].max);
+
+const ZodProjectionIdSchema = z.string().max(PROJECTION_ID_MAX_LENGTH).regex(/\S/);
+const ZodProjectionNameSchema = z.string().trim().min(1).max(PROJECTION_NAME_MAX_LENGTH);
+const ZodProjectionFlowAgeSchema = z.union([z.number().int(), z.literal(PROJECTION_RETIREMENT_AGE)]);
+
+const hasDuplicateIds = ({ items }: { items: { id: string }[] }): boolean =>
+  new Set(items.map((item) => item.id)).size !== items.length;
+
+const ZodProjectionFlowSchema = z.object({
+  id: ZodProjectionIdSchema,
+  name: ZodProjectionNameSchema,
+  kind: z.enum(PROJECTION_FLOW_KINDS),
+  amount: projectionRange({ key: 'money' }),
+  start: ZodProjectionFlowAgeSchema,
+  end: ZodProjectionFlowAgeSchema.nullable(),
+});
+
+const ZodProjectionPlanSchema = z
+  .object({
+    id: ZodProjectionIdSchema,
+    name: ZodProjectionNameSchema,
+    currency: z.string().regex(PROJECTION_CURRENCY_PATTERN),
+    startYear: projectionRange({ key: 'startYear' }).int(),
+    age: projectionRange({ key: 'age' }).int(),
+    retireAge: projectionRange({ key: 'age' }).int(),
+    endAge: projectionRange({ key: 'age' }).int(),
+    cash: projectionRange({ key: 'money' }),
+    investments: projectionRange({ key: 'money' }),
+    property: projectionRange({ key: 'money' }),
+    debt: projectionRange({ key: 'money' }),
+    debtRate: projectionRange({ key: 'debtRate' }),
+    debtPayment: projectionRange({ key: 'money' }),
+    income: projectionRange({ key: 'money' }),
+    spending: projectionRange({ key: 'money' }),
+    retirementSpending: projectionRange({ key: 'money' }),
+    retirementIncome: projectionRange({ key: 'money' }),
+    returnRate: projectionRange({ key: 'returnRate' }),
+    inflation: projectionRange({ key: 'inflation' }),
+    volatility: projectionRange({ key: 'volatility' }),
+    raiseRate: projectionRange({ key: 'raiseRate' }),
+    reserve: projectionRange({ key: 'money' }),
+    flows: z.array(ZodProjectionFlowSchema).max(MAX_PROJECTION_FLOWS),
+  })
+  .superRefine((plan, ctx) => {
+    if (plan.retireAge < plan.age) {
+      ctx.addIssue({ code: 'custom', path: ['retireAge'], message: 'retireAge must not be before age' });
+    }
+    if (plan.endAge < plan.retireAge) {
+      ctx.addIssue({ code: 'custom', path: ['endAge'], message: 'endAge must not be before retireAge' });
+    }
+    if (hasDuplicateIds({ items: plan.flows })) {
+      ctx.addIssue({ code: 'custom', path: ['flows'], message: 'Flow ids must be unique' });
+    }
+
+    for (const [index, flow] of plan.flows.entries()) {
+      const start = flow.start === PROJECTION_RETIREMENT_AGE ? plan.retireAge : flow.start;
+      const end = flow.end === PROJECTION_RETIREMENT_AGE ? plan.retireAge : flow.end;
+
+      if (start < plan.age || start > plan.endAge) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['flows', index, 'start'],
+          message: 'start must be within the plan ages',
+        });
+      }
+      if (end === null) continue;
+      if (end < plan.age || end > plan.endAge) {
+        ctx.addIssue({ code: 'custom', path: ['flows', index, 'end'], message: 'end must be within the plan ages' });
+      }
+      if (end < start) {
+        ctx.addIssue({ code: 'custom', path: ['flows', index, 'end'], message: 'end must not be before start' });
+      }
+    }
+  });
+
+const ZodProjectionPlansSchema = z
+  .array(ZodProjectionPlanSchema)
+  .max(MAX_PROJECTION_PLANS)
+  .superRefine((plans, ctx) => {
+    if (hasDuplicateIds({ items: plans })) {
+      ctx.addIssue({ code: 'custom', message: 'Plan ids must be unique' });
+    }
+  });
+
 const ZodTimezoneSchema = z.string().min(1).max(64);
 
 // Day of month a pay period starts on; 1 (calendar month) when unset. Capped at 28 so every month has it.
@@ -562,6 +657,7 @@ export const ZodSettingsSchema = z.object({
   fire: ZodFireSettingsSchema.optional(),
   // Server-owned, oldest first: written by the PATCH that changes `fire`.
   fireHistory: z.array(ZodFireSettingsSnapshotSchema).max(FIRE_HISTORY_MAX_ENTRIES).optional(),
+  projectionPlans: ZodProjectionPlansSchema.optional(),
   payday: ZodPaydaySchema.optional(),
   unrealizedLossAlerts: ZodUnrealizedLossAlertsSchema.optional(),
   // The user's IANA zone: decides which day transactions, reminders and analytics fall on.
@@ -663,6 +759,7 @@ export const ZodSettingsPatchSchema = z.object({
   currencyDisplay: z.enum(CURRENCY_DISPLAY_PREFERENCES).optional(),
   colorTheme: ZodColorThemeSchema.extend({ custom: ZodCustomColorThemeSchema.partial().optional() }).optional(),
   fire: ZodFireSettingsSchema.optional(),
+  projectionPlans: ZodProjectionPlansSchema.optional(),
   payday: ZodPaydaySchema.optional(),
   unrealizedLossAlerts: ZodUnrealizedLossAlertsSchema.optional(),
   timezone: ZodTimezoneSchema.optional(),
@@ -708,6 +805,9 @@ export type FireSettingsSchemaIsInSync = Expect<Equals<z.infer<typeof ZodFireSet
 export type FireSettingsSnapshotSchemaIsInSync = Expect<
   Equals<z.infer<typeof ZodFireSettingsSnapshotSchema>, FireSettingsSnapshot>
 >;
+
+/** @public exported only so the assertion isn't flagged as unused. */
+export type ProjectionPlanSchemaIsInSync = Expect<Equals<z.infer<typeof ZodProjectionPlanSchema>, ProjectionPlan>>;
 
 /**
  * Compile-time drift guard: the persisted saved-pivot-view schema must infer exactly the shared

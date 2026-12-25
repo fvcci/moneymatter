@@ -14,7 +14,8 @@
       "sections": {
         "investments": "Investments"
       },
-      "fire": "FIRE"
+      "fire": "FIRE",
+      "financialProjections": "Financial projections"
     },
     "controls": {
       "options": "Options"
@@ -450,6 +451,289 @@
         "daysLeft": "FIRE planner trial · {n} day left | FIRE planner trial · {n} days left",
         "ended": "Your 14-day FIRE planner trial has ended. Upgrade to Plus to keep planning your path to FIRE.",
         "startFailed": "Couldn't start the FIRE planner trial. Reload the page to try again."
+      }
+    },
+    "projections": {
+      "subtitle": "Plan your income, spending and retirement, and see how long your money could last.",
+      "loading": "Loading projections",
+      "loadFailed": "Couldn't load your projections.",
+      "saved": "Plan saved",
+      "deleted": "Plan deleted",
+      "snapshot": "{currency} · starts in {year}",
+      "snapshotHint": "The plan starts from the balances you enter below. Each year shown is a full 12-month period that begins in that year, with balances as of its end. The plan's currency can't be changed.",
+      "actions": {
+        "new": "New plan",
+        "revert": "Revert",
+        "more": "More actions",
+        "saveAsNew": "Save as new plan",
+        "delete": "Delete plan"
+      },
+      "plan": {
+        "label": "Plan",
+        "unsaved": "Unsaved plan"
+      },
+      "name": {
+        "label": "Plan name",
+        "placeholder": "e.g. Retire at 60",
+        "default": "My plan"
+      },
+      "compare": {
+        "label": "Compare with",
+        "placeholder": "Select a plan",
+        "original": "This plan before edits",
+        "hint": "Adds a second line to the chart. You can compare plans that have the same currency and start year."
+      },
+      "seed": {
+        "monthsUsed": "Income and spending estimated from your last {n} full month | Income and spending estimated from your last {n} full months",
+        "noMonths": "No full month of transactions yet. Enter your income and spending below."
+      },
+      "notices": {
+        "outdated": "This plan was changed or deleted in another tab or on another device. Revert to load the latest data, or save your version as a new plan.",
+        "incomplete": "Some starting figures may be missing or incomplete. Check your balances, income and spending. If you have loans, check the debt details too.",
+        "otherCurrency": "This plan is in {planCurrency}, but your base currency is {baseCurrency}. Amounts aren't converted. To plan in {baseCurrency}, create a new plan.",
+        "invalid": "Fix this to update the forecast"
+      },
+      "errors": {
+        "conflict": "Your saved plans changed in another tab or on another device, so your change wasn't applied. Review them and try again.",
+        "limit": "You can save up to {max} plans. Delete one to save another.",
+        "seed": "Couldn't load your balances and cash flow for a new plan. We're loading them again, so try in a moment."
+      },
+      "discard": {
+        "title": "Discard unsaved changes?",
+        "description": "Your edits to this plan will be lost.",
+        "keep": "Keep editing",
+        "confirm": "Discard changes"
+      },
+      "delete": {
+        "title": "Delete \"{name}\"?",
+        "description": "This can't be undone.",
+        "descriptionUnsaved": "Your unsaved changes will be lost too. This can't be undone."
+      },
+      "stressTest": {
+        "title": "Stress test",
+        "description": "See how the plan holds up when investment returns change from year to year.",
+        "hint": "Runs your plan 500 times with a different investment return each year. Most returns land near your expected return, and a few land far from it. A run succeeds if spending and debt payments are covered in every year. The same plan always gives the same result. It's an estimate, not a guarantee.",
+        "run": "Run stress test",
+        "result": "Spending and debt payments were covered every year in {successes} of {trials} runs ({rate}).",
+        "noSpending": "At least one year has no spending, which can make the stress test look better than it should. Check your spending before and during retirement."
+      },
+      "forecast": {
+        "title": "Forecast",
+        "metric": {
+          "label": "Show on chart",
+          "netWorth": "Net worth",
+          "liquid": "Cash and investments",
+          "cashFlow": "Cash flow"
+        },
+        "money": {
+          "label": "Show amounts in",
+          "today": "Today's money",
+          "future": "Future money",
+          "hint": "Today's money takes out inflation, so you can compare amounts across years. Future money shows the amounts you'd actually see in that year."
+        },
+        "firstUnmet": "Your money first runs short at age {age} ({year}): {amount} isn't covered.",
+        "viewYear": "View year",
+        "yearTitle": "Age {age} · {year}",
+        "previousYear": "Previous year",
+        "nextYear": "Next year",
+        "delta": {
+          "versus": "{amount} vs {name}",
+          "same": "Same as {name}",
+          "unavailable": "{name} doesn't include {year}"
+        },
+        "rows": {
+          "cash": "Cash",
+          "investments": "Investments",
+          "property": "Property and other assets",
+          "debt": "Debt",
+          "income": "Income",
+          "spending": "Spending",
+          "debtPayment": "Debt payments",
+          "missedDebtPayment": "Missed debt payments",
+          "saved": "Added to savings",
+          "withdrawn": "Taken from savings",
+          "shortfall": "Not covered",
+          "growth": "Investment growth",
+          "interest": "Debt interest"
+        },
+        "plannedThisYear": "Events this year",
+        "nothingPlanned": "No events",
+        "showAll": "Show all ({count})",
+        "showFewer": "Show fewer",
+        "flow": {
+          "income": "Income",
+          "expense": "Expense"
+        },
+        "chart": {
+          "ariaLabel": "{metric} by year",
+          "ageTick": "Age {age}",
+          "retirement": "Retirement",
+          "baseline": "{name} (comparison)",
+          "incomeStarts": "Income starts",
+          "expenseStarts": "Expense starts",
+          "valueText": "Age {age}, {year}. {metric}: {amount}.",
+          "valueTextBaseline": "Compared with {name}: {amount}.",
+          "valueTextShortfall": "Not covered: {amount}."
+        }
+      },
+      "inputs": {
+        "sectionError": "Some values need fixing",
+        "units": {
+          "perYear": "{currency}/yr"
+        },
+        "placeholders": {
+          "amount": "e.g. 40000",
+          "age": "e.g. 65",
+          "year": "e.g. 2026",
+          "rate": "e.g. 3"
+        },
+        "sections": {
+          "cashFlow": {
+            "title": "Income and spending",
+            "summary": "Now: {income}/yr income · {spending}/yr spending"
+          },
+          "timeline": {
+            "title": "Start year and ages",
+            "summary": "Retire at {retireAge} · plan through age {endAge}"
+          },
+          "balances": {
+            "title": "Balances and debt",
+            "summary": "Starting net worth: {netWorth}"
+          },
+          "assumptions": {
+            "title": "Returns and inflation",
+            "summary": "{returnRate}% return · {inflation}% inflation"
+          },
+          "events": {
+            "title": "Events",
+            "summary": "No events | {count} event | {count} events"
+          }
+        },
+        "fields": {
+          "income": {
+            "label": "Income before retirement",
+            "hint": "Yearly take-home pay after tax, in today's money. It rises with inflation and stops when you retire."
+          },
+          "raiseRate": {
+            "label": "Yearly raise above inflation",
+            "hint": "How much your income before retirement grows each year on top of inflation. At 0%, it only keeps up with prices."
+          },
+          "spending": {
+            "label": "Spending before retirement",
+            "hint": "Everything you spend in a year, in today's money. It rises with inflation. If you enter debt payments under \"Balances and debt\", leave them out here so they aren't counted twice."
+          },
+          "retirementIncome": {
+            "label": "Retirement income",
+            "hint": "Pension, benefits and other yearly income after tax, in today's money. It starts in your first retired year. Don't include money you take from savings."
+          },
+          "retirementSpending": {
+            "label": "Retirement spending",
+            "hint": "What you expect to spend each year once retired, in today's money. Leave out debt payments you enter under \"Balances and debt\"."
+          },
+          "startYear": {
+            "label": "Start year",
+            "hint": "The first year covers 12 months, starting from the balances you enter. Changing the year doesn't update your balances or other figures. \"Current age\" is your age at the start of the plan."
+          },
+          "age": {
+            "label": "Current age",
+            "hint": "Your age at the start of the plan."
+          },
+          "retireAge": {
+            "label": "Retirement age",
+            "hint": "Your first full year of retirement. From this age, the plan uses your retirement income and spending."
+          },
+          "endAge": {
+            "label": "Plan through age",
+            "hint": "The last age in the plan. That full year is included."
+          },
+          "cash": {
+            "label": "Cash"
+          },
+          "reserve": {
+            "label": "Cash reserve",
+            "hint": "How much cash to keep, in today's money. Money left over each year tops up cash to this amount first, then goes into investments. If a year falls short, cash is used first. Cash earns no return."
+          },
+          "investments": {
+            "label": "Investments"
+          },
+          "property": {
+            "label": "Property and other assets",
+            "hint": "Home, vehicles, ventures and other things you don't plan to sell. Their value rises with inflation and counts toward net worth, but never covers spending."
+          },
+          "debt": {
+            "label": "Debt"
+          },
+          "debtRate": {
+            "label": "Debt interest rate",
+            "hint": "Yearly interest on what you still owe. If you have several debts, use their average rate, weighted by balance."
+          },
+          "debtPayment": {
+            "label": "Debt payments",
+            "hint": "The fixed amount you pay each year until the debt is gone. It doesn't rise with inflation. If your spending already includes these payments, take them out of spending so they aren't counted twice."
+          },
+          "returnRate": {
+            "label": "Expected yearly return",
+            "hint": "Average yearly return on investments after fees and taxes, before taking out inflation. The forecast uses it every year."
+          },
+          "inflation": {
+            "label": "Yearly inflation",
+            "hint": "How fast prices rise. Income, spending, events and your cash reserve rise with it. Debt payments stay the same."
+          },
+          "volatility": {
+            "label": "Yearly return swings",
+            "hint": "How far returns usually land from your expected return, in percentage points. In about two out of three years they stay within this range. Used only in the stress test."
+          }
+        },
+        "events": {
+          "emptyTitle": "No events yet",
+          "emptyDescription": "Add one-time or yearly income and expenses, such as a new car, tuition or an inheritance.",
+          "add": "Add event",
+          "remove": "Remove event",
+          "limitReached": "You've reached the limit of {count} events",
+          "defaultName": "New event",
+          "unnamed": "Unnamed event",
+          "name": "Name",
+          "namePlaceholder": "e.g. New car",
+          "kind": "Type",
+          "kindPlaceholder": "Select a type",
+          "expense": "Expense",
+          "income": "Income",
+          "amount": "Amount",
+          "amountHint": "In today's money, after tax. It rises with inflation and is added to your regular income or spending.",
+          "amountPerYear": "{amount}/yr",
+          "starts": "Starts",
+          "startsPlaceholder": "Select a start",
+          "startAtAge": "At a set age",
+          "startAtRetirement": "At retirement",
+          "startAge": "Start age",
+          "ends": "Ends",
+          "endsPlaceholder": "Select an end",
+          "endsHint": "One-time events count only in the year they start. Other events repeat every year, and their last year is included. To end an event before you retire, set its last age to one year below your retirement age.",
+          "endOnce": "One time only",
+          "endAtAge": "Through a set age",
+          "endAtRetirement": "Through first year of retirement",
+          "endAge": "Last age",
+          "timingOnce": "One time at age {age}",
+          "timingRange": "Every year, ages {start}–{end}"
+        },
+        "errors": {
+          "id": "This item has a data problem. Delete it and create a new one.",
+          "duplicateEvent": "This event is in the plan twice. Remove one copy.",
+          "planName": "Enter a plan name of up to 80 characters.",
+          "eventName": "Enter an event name of up to 80 characters.",
+          "currency": "This plan's currency isn't valid. Create a new plan.",
+          "startYear": "Enter a whole start year from 1900 to 2200.",
+          "age": "Enter a whole age from 0 to 120.",
+          "retireBeforeCurrentAge": "Retirement age can't be lower than your current age.",
+          "endBeforeRetirement": "The plan's last age can't be lower than your retirement age.",
+          "amount": "Enter an amount from 0 to 1 trillion.",
+          "signedRate": "Enter a rate from -50% to 50%.",
+          "rate": "Enter a rate from 0% to 50%.",
+          "volatility": "Enter yearly return swings from 0% to 100%.",
+          "eventAge": "Enter a whole event age between your current age and the plan's last age.",
+          "eventEndBeforeStart": "An event can't end before it starts.",
+          "tooManyEvents": "A plan can have up to 40 events. Remove some to continue."
+        }
       }
     }
   },
