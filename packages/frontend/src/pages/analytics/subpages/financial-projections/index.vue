@@ -572,10 +572,10 @@ const save = () => {
 
 const saveAsNew = () => {
   if (!draft.value) return;
-  const retry = unconfirmedCopy && isEqual(unconfirmedCopy.source, draft.value) ? unconfirmedCopy : null;
+  const copyToRetry = unconfirmedCopy && isEqual(unconfirmedCopy.source, draft.value) ? unconfirmedCopy : null;
   submit({
-    id: retry?.id ?? randomId(),
-    name: retry?.name ?? uniqueName({ name: draft.value.name.trim() }),
+    id: copyToRetry?.id ?? randomId(),
+    name: copyToRetry?.name ?? uniqueName({ name: draft.value.name.trim() }),
     expected: null,
   });
 };

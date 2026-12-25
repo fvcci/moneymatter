@@ -20,7 +20,9 @@
           v-for="(group, groupIndex) in section.groups"
           :key="groupIndex"
           class="grid grid-cols-1 gap-4 @md/plan-inputs:grid-cols-2 @3xl/plan-inputs:grid-cols-4"
-          :class="section.hasError ? 'items-start' : 'items-end'"
+          :class="
+            section.hasError ? 'items-start @md/plan-inputs:[&_.field-label>div:first-child]:min-h-[2lh]' : 'items-end'
+          "
         >
           <template v-for="field in group" :key="field.key">
             <FormattedAmountField

@@ -45,6 +45,8 @@ const PROJECTION_PLAN: ProjectionPlan = {
   flows: [{ id: 'flow-1', name: 'Car', kind: 'expense', amount: 20_000, start: 'retirement', end: null }],
 };
 
+const byteLength = ({ plans }: { plans: ProjectionPlan[] }) => Buffer.byteLength(JSON.stringify(plans));
+
 describe('Patch user settings', () => {
   it('seeds the default income category into incomeCategoryIds and lets it be cleared', async () => {
     const categories = await helpers.getCategoriesList();
@@ -247,8 +249,6 @@ describe('Patch user settings', () => {
           name: letter.repeat(PROJECTION_NAME_MAX_LENGTH),
         })),
       }));
-    const byteLength = ({ plans }: { plans: ProjectionPlan[] }) => Buffer.byteLength(JSON.stringify(plans));
-
     const fullPlans = buildFullPlans({ letter: 'Ж' });
     const replacement = buildFullPlans({ letter: 'Я' });
     expect(byteLength({ plans: fullPlans })).toBeGreaterThan(100 * 1024);
