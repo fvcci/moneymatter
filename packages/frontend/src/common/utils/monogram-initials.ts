@@ -9,7 +9,7 @@ const MAX_MONOGRAM_CODE_POINTS = 16;
 
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-const toGraphemes = ({ value }: { value: string }): string[] =>
+export const toGraphemes = ({ value }: { value: string }): string[] =>
   [...graphemeSegmenter.segment(value)].map((part) => part.segment);
 
 /**

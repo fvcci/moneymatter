@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { config } from '@/common/config';
+import { toGraphemes } from '@/common/utils/monogram-initials';
 import RedditIcon from '@/components/common/icons/reddit-icon.vue';
 import UiButton from '@/components/lib/ui/button/Button.vue';
 import * as Popover from '@/components/lib/ui/popover';
@@ -11,13 +12,17 @@ import { useUserStore } from '@/stores';
 import { EXTERNAL_URLS } from '@bt/shared/const/external-urls';
 import { BookOpenIcon, ChevronUpIcon, CircleArrowUpIcon, ExternalLinkIcon, LogOutIcon, UserIcon } from '@lucide/vue';
 import { storeToRefs } from 'pinia';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 defineProps<{ compact?: boolean; elevated?: boolean }>();
 
 const { t } = useI18n();
 const { user } = storeToRefs(useUserStore());
+const accountLabel = computed(
+  () => user.value?.firstName?.trim() || user.value?.username?.trim() || user.value?.email || '',
+);
+const accountInitial = computed(() => toGraphemes({ value: accountLabel.value })[0]?.toUpperCase() || '?');
 const logoutHandler = useLogout();
 const isOpen = ref(false);
 const availableUpdate = useAvailableUpdate();
@@ -38,12 +43,12 @@ const isRealCommit = /^[0-9a-f]{40}$/.test(commitHash);
               compact ? 'size-10 justify-center' : 'min-w-0 flex-1 gap-2 px-3 py-2 text-left',
             )
           "
-          :aria-label="compact ? (user?.email ?? undefined) : undefined"
+          :aria-label="compact ? accountLabel || undefined : undefined"
         >
           <div
             class="bg-primary/20 text-primary-text relative flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
           >
-            {{ user?.email?.charAt(0).toUpperCase() || '?' }}
+            {{ accountInitial }}
             <span
               v-if="availableUpdate"
               class="bg-primary ring-card absolute -top-px -right-px size-2.5 rounded-full ring-2"
@@ -53,7 +58,7 @@ const isRealCommit = /^[0-9a-f]{40}$/.test(commitHash);
           </div>
           <template v-if="!compact">
             <span class="text-muted-foreground min-w-0 flex-1 truncate text-sm">
-              {{ user?.email || 'User' }}
+              {{ accountLabel || 'User' }}
             </span>
             <ChevronUpIcon
               :class="['text-muted-foreground size-4 shrink-0 transition-transform', isOpen && 'rotate-180']"
