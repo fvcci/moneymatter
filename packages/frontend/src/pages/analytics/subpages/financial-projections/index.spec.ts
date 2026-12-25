@@ -19,9 +19,10 @@ const { addSuccessNotification, addErrorNotification } = vi.hoisted(() => ({
   addErrorNotification: vi.fn(),
 }));
 
-vi.mock('@/api/user-settings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/api/user-settings')>()),
+// No `importOriginal`: the real module imports the stores, which read this mock before it is ready.
+vi.mock('@/api/user-settings', () => ({
   getUserSettings: vi.fn(),
+  updateUserSettings: vi.fn(),
   patchUserSettings: vi.fn(),
 }));
 vi.mock('@/api/stats', async (importOriginal) => ({
@@ -95,7 +96,7 @@ const i18n = createI18n({
       analytics: {
         projections: {
           compare: { original: 'Original' },
-          forecast: { delta: { versus: '{amount} vs {name}' } },
+          forecast: { delta: { versus: '{amount} vs {name}' }, yearTitle: 'Age {age}, {year}' },
           stressTest: { result: '{successes} of {trials} trials, {rate}' },
         },
       },
@@ -117,6 +118,26 @@ const button = ({ wrapper, text }: { wrapper: VueWrapper; text: string }) =>
 
 const isDisabled = ({ wrapper, text }: { wrapper: VueWrapper; text: string }) =>
   button({ wrapper, text }).element.disabled;
+
+/** The selected year beside the chart. Amounts are parsed, so currency formatting stays out of the assertions. */
+const yearDetails = ({ wrapper }: { wrapper: VueWrapper }) => {
+  const forecast = wrapper.get('section[aria-label="analytics.projections.forecast.title"]');
+  const amountAfter = ({ tag, label }: { tag: string; label: string }) => {
+    const { element } = forecast.findAll(tag).find((candidate) => candidate.text() === label)!;
+    return Number(new DOMWrapper(element.nextElementSibling).text().replace(/[^\d-]/g, ''));
+  };
+
+  return {
+    title: forecast.get('h3').text(),
+    netWorth: amountAfter({ tag: 'p', label: 'analytics.projections.forecast.metric.netWorth' }),
+    cashFlow: amountAfter({ tag: 'dt', label: 'analytics.projections.forecast.metric.cashFlow' }),
+  };
+};
+
+/** What `PLAN` amounts to each year: 20,000 saved while working, then 20,000 withdrawn a year. */
+const WORKING_YEAR = { title: 'Age 40, 2030', netWorth: 1_020_000, cashFlow: 20_000 };
+const RETIREMENT_YEAR = { title: 'Age 41, 2031', netWorth: 1_000_000, cashFlow: -20_000 };
+const LAST_YEAR = { title: 'Age 42, 2032', netWorth: 980_000, cashFlow: -20_000 };
 
 const mountPage = async () => {
   const router = createRouter({
@@ -186,6 +207,45 @@ describe('financial projections page', () => {
     expect(isDisabled({ wrapper, text: SAVE })).toBe(true);
     expect(patchUserSettings).not.toHaveBeenCalled();
     expect(stored.projectionPlans).toEqual([PLAN]);
+  });
+
+  it('steps the year details across retirement with the buttons and stops at the first and last year', async () => {
+    const { wrapper } = await mountPage();
+    const previous = wrapper.get<HTMLButtonElement>('button[aria-label="analytics.projections.forecast.previousYear"]');
+    const next = wrapper.get<HTMLButtonElement>('button[aria-label="analytics.projections.forecast.nextYear"]');
+    expect(yearDetails({ wrapper })).toEqual(RETIREMENT_YEAR);
+
+    await previous.trigger('click');
+    expect(yearDetails({ wrapper })).toEqual(WORKING_YEAR);
+    expect(previous.element.disabled).toBe(true);
+
+    await next.trigger('click');
+    expect(yearDetails({ wrapper })).toEqual(RETIREMENT_YEAR);
+    expect(previous.element.disabled).toBe(false);
+    expect(next.element.disabled).toBe(false);
+
+    await next.trigger('click');
+    expect(yearDetails({ wrapper })).toEqual(LAST_YEAR);
+    expect(next.element.disabled).toBe(true);
+  });
+
+  it('moves the year details with the chart keys and stays inside the plan', async () => {
+    const { wrapper } = await mountPage();
+    const chart = wrapper.get('[role="slider"]');
+
+    // Each key continues from the year the previous one selected.
+    for (const [key, expected, year] of [
+      ['ArrowLeft', WORKING_YEAR, '2030'],
+      ['ArrowLeft', WORKING_YEAR, '2030'],
+      ['ArrowRight', RETIREMENT_YEAR, '2031'],
+      ['End', LAST_YEAR, '2032'],
+      ['ArrowRight', LAST_YEAR, '2032'],
+      ['Home', WORKING_YEAR, '2030'],
+    ] as const) {
+      await chart.trigger('keydown', { key });
+      expect(yearDetails({ wrapper }), key).toEqual(expected);
+      expect(chart.attributes('aria-valuenow'), key).toBe(year);
+    }
   });
 
   it('disables saving while an amount or the name is blank', async () => {
