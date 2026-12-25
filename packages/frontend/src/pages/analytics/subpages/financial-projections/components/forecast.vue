@@ -210,7 +210,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { createEnumSerializer } from '../../../utils';
-import { type ProjectionYear, isFlowActive, project } from '../projection';
+import { type ProjectionYear, isFlowActive, project, resolveFlowAge } from '../projection';
 import ForecastChart, { type ForecastMarker } from './forecast-chart.vue';
 
 const props = defineProps<{
@@ -436,26 +436,14 @@ const summaryGroups = computed(() => {
   ].filter((group) => group.items.length > 0);
 });
 
-const retirementYear = computed(() => {
-  const { age, retireAge, endAge, startYear } = props.plan;
-  return retireAge >= age && retireAge <= endAge ? startYear + retireAge - age : null;
-});
-
-const resolveFlowAge = ({ value }: { value: number | 'retirement' }) =>
-  value === 'retirement' ? props.plan.retireAge : value;
+const retirementYear = computed(() => rows.value[props.plan.retireAge - props.plan.age]?.year ?? null);
 
 const markers = computed<ForecastMarker[]>(() => {
   const byStart = new Map<string, ForecastMarker>();
   for (const flow of props.plan.flows) {
-    const age = resolveFlowAge({ value: flow.start });
-    // Flows already running when the plan begins have no start to mark.
-    if (
-      age < props.plan.age ||
-      age > props.plan.endAge ||
-      !isFlowActive({ flow, age, retireAge: props.plan.retireAge })
-    )
-      continue;
-    const year = props.plan.startYear + age - props.plan.age;
+    const age = resolveFlowAge({ age: flow.start, retireAge: props.plan.retireAge });
+    const year = rows.value[age - props.plan.age]?.year;
+    if (year === undefined) continue;
     const key = `${year}-${flow.kind}`;
     const marker = byStart.get(key) ?? { year, kind: flow.kind, names: [] };
     marker.names.push(flow.name);

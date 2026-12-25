@@ -340,6 +340,22 @@ describe('project', () => {
       expect(later.map(({ netFlow }) => netFlow)).toEqual([0, 0, -300, -400, 100]);
     });
 
+    it('keeps a retirement event in the same calendar year when advancing both the start year and age', () => {
+      const plan = buildPlan({
+        startYear: 2026,
+        age: 40,
+        retireAge: 42,
+        endAge: 43,
+        flows: [buildFlow({ start: 'retirement' })],
+      });
+      const next = { ...plan, startYear: 2027, age: 41 };
+
+      for (const scenario of [plan, next]) {
+        const rows = project({ plan: scenario });
+        expect(rows.filter(({ income }) => income > 0).map(({ year }) => year)).toEqual([2028]);
+      }
+    });
+
     it('adds income and expense flows to the regular amounts', () => {
       const rows = project({
         plan: buildPlan({

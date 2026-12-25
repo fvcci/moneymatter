@@ -460,7 +460,7 @@
       "saved": "Plan saved",
       "deleted": "Plan deleted",
       "snapshot": "{currency} · starts in {year}",
-      "snapshotHint": "The plan starts from the balances you enter below. Each year shown is a full 12-month period that begins in that year, with balances as of its end. The plan's currency and start year can't be changed.",
+      "snapshotHint": "The plan starts from the balances you enter below. Each year shown is a full 12-month period that begins in that year, with balances as of its end. The plan's currency can't be changed.",
       "actions": {
         "new": "New plan",
         "revert": "Revert",
@@ -584,6 +584,7 @@
         "placeholders": {
           "amount": "e.g. 40000",
           "age": "e.g. 65",
+          "year": "e.g. 2026",
           "rate": "e.g. 3"
         },
         "sections": {
@@ -592,7 +593,7 @@
             "summary": "Now: {income}/yr income · {spending}/yr spending"
           },
           "timeline": {
-            "title": "Ages",
+            "title": "Start year and ages",
             "summary": "Retire at {retireAge} · plan through age {endAge}"
           },
           "balances": {
@@ -629,9 +630,13 @@
             "label": "Retirement spending",
             "hint": "What you expect to spend each year once retired, in today's money. Leave out debt payments you enter under \"Balances and debt\"."
           },
+          "startYear": {
+            "label": "Start year",
+            "hint": "The first year covers 12 months, starting from the balances you enter. Changing the year doesn't update your balances or other figures. \"Current age\" is your age at the start of the plan."
+          },
           "age": {
             "label": "Current age",
-            "hint": "Your age in the first year of the plan."
+            "hint": "Your age at the start of the plan."
           },
           "retireAge": {
             "label": "Retirement age",
@@ -717,7 +722,7 @@
           "planName": "Enter a plan name of up to 80 characters.",
           "eventName": "Enter an event name of up to 80 characters.",
           "currency": "This plan's currency isn't valid. Create a new plan.",
-          "startYear": "This plan's start year isn't valid. Create a new plan.",
+          "startYear": "Enter a whole start year from 1900 to 2200.",
           "age": "Enter a whole age from 0 to 120.",
           "retireBeforeCurrentAge": "Retirement age can't be lower than your current age.",
           "endBeforeRetirement": "The plan's last age can't be lower than your retirement age.",

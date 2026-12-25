@@ -8,6 +8,8 @@ import {
   type ProjectionPlan,
 } from '@bt/shared/types';
 
+import { resolveFlowAge } from './projection';
+
 const MONEY_FIELDS = [
   'cash',
   'reserve',
@@ -47,7 +49,7 @@ const getFlowErrors = ({ flow, plan }: { flow: ProjectionFlow; plan: ProjectionP
   const errors: FlowErrors = {};
   const isInPlan = ({ age }: { age: number | 'retirement' }): boolean =>
     age === 'retirement' || isWholeWithin({ value: age, min: plan.age, max: plan.endAge });
-  const toAge = ({ age }: { age: number | 'retirement' }): number => (age === 'retirement' ? plan.retireAge : age);
+  const { retireAge } = plan;
 
   if (!isValidId({ id: flow.id })) errors.id = 'analytics.projections.inputs.errors.id';
   else if (plan.flows.filter(({ id }) => id === flow.id).length > 1) {
@@ -60,7 +62,7 @@ const getFlowErrors = ({ flow, plan }: { flow: ProjectionFlow; plan: ProjectionP
   if (!isInPlan({ age: flow.start })) errors.start = 'analytics.projections.inputs.errors.eventAge';
   if (flow.end !== null) {
     if (!isInPlan({ age: flow.end })) errors.end = 'analytics.projections.inputs.errors.eventAge';
-    else if (toAge({ age: flow.end }) < toAge({ age: flow.start })) {
+    else if (resolveFlowAge({ age: flow.end, retireAge }) < resolveFlowAge({ age: flow.start, retireAge })) {
       errors.end = 'analytics.projections.inputs.errors.eventEndBeforeStart';
     }
   }

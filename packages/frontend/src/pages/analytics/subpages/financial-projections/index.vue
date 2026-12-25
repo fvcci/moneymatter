@@ -100,7 +100,9 @@
 
         <div class="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           <span class="flex items-center gap-1.5">
-            {{ $t('analytics.projections.snapshot', { currency: draft.currency, year: draft.startYear }) }}
+            {{
+              $t('analytics.projections.snapshot', { currency: draft.currency, year: forecastPlan?.startYear ?? '' })
+            }}
             <HintIcon :content="$t('analytics.projections.snapshotHint')" size="sm" />
           </span>
           <template v-if="isNew">

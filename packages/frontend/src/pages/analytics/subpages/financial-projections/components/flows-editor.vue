@@ -106,7 +106,7 @@
                   :error-message="fieldError({ index, field: 'start' })"
                   @update:model-value="updateFlow({ index, patch: { start: toAge({ value: $event }) } })"
                 >
-                  <template #label-right>{{ yearAtAge({ age: row.flow.start }) }}</template>
+                  <template #label-right>{{ yearLabelAtAge({ plan, age: row.flow.start }) }}</template>
                 </InputField>
                 <SelectField
                   :model-value="endOptions.find(({ value }) => value === toTiming({ age: row.flow.end })) ?? null"
@@ -132,7 +132,7 @@
                   :error-message="fieldError({ index, field: 'end' })"
                   @update:model-value="updateFlow({ index, patch: { end: toAge({ value: $event }) } })"
                 >
-                  <template #label-right>{{ yearAtAge({ age: row.flow.end }) }}</template>
+                  <template #label-right>{{ yearLabelAtAge({ plan, age: row.flow.end }) }}</template>
                 </InputField>
               </div>
 
@@ -184,6 +184,7 @@ import { CalendarPlusIcon, ChevronDownIcon, PlusIcon, Trash2Icon } from '@lucide
 import { type ComponentPublicInstance, computed, nextTick, ref, useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 
+import { resolveFlowAge, yearLabelAtAge } from '../projection';
 import type { FlowErrors } from '../validate-plan';
 
 type Timing = 'age' | 'retirement' | 'once';
@@ -231,14 +232,6 @@ const toTiming = ({ age }: { age: ProjectionFlow['end'] }): Timing => {
   return age === 'retirement' ? 'retirement' : 'age';
 };
 
-const resolveAge = ({ age }: { age: number | 'retirement' }): number =>
-  age === 'retirement' ? plan.value.retireAge : age;
-
-const yearAtAge = ({ age }: { age: number }): string => {
-  const year = plan.value.startYear + age - plan.value.age;
-  return Number.isInteger(year) ? String(year) : '';
-};
-
 /** Hidden amounts show only in the field being edited. */
 const isMasked = ({ flow }: { flow: ProjectionFlow }): boolean =>
   areAmountsHidden.value && focusedAmountId.value !== flow.id && Number.isFinite(flow.amount);
@@ -256,10 +249,14 @@ const formatFlowAmount = ({ flow }: { flow: ProjectionFlow }): string | null => 
 };
 
 const formatTiming = ({ flow }: { flow: ProjectionFlow }): string => {
-  const start = resolveAge({ age: flow.start });
+  const { retireAge } = plan.value;
+  const start = resolveFlowAge({ age: flow.start, retireAge });
   return flow.end === null
     ? t('analytics.projections.inputs.events.timingOnce', { age: start })
-    : t('analytics.projections.inputs.events.timingRange', { start, end: resolveAge({ age: flow.end }) });
+    : t('analytics.projections.inputs.events.timingRange', {
+        start,
+        end: resolveFlowAge({ age: flow.end, retireAge }),
+      });
 };
 
 const rows = computed(() =>

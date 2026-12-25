@@ -2,8 +2,8 @@
  * Year-by-year projection of a financial plan.
  *
  * Timing of a year: opening balances are held for the whole year, returns and debt interest accrue on them, then
- * income, debt service and spending settle together at year-end prices. The first row is therefore the end of
- * `startYear`, one full year of inflation after the plan's opening balances.
+ * income, debt service and spending settle together at year-end prices. The first row is therefore labelled `startYear` and
+ * covers a full twelve months from the opening snapshot, even when it starts partway through a calendar year.
  *
  * Balances are carried in nominal money and divided by the year's `factor` only when reported, so fixed nominal
  * amounts (cash, debt, debt payments) lose purchasing power without a separate adjustment.
@@ -69,6 +69,15 @@ const MIN_RETURN_RATE = -100;
 const STRESS_TEST_SEED = 20_011;
 const UINT32_RANGE = 2 ** 32;
 
+export const resolveFlowAge = ({ age, retireAge }: { age: ProjectionFlow['start']; retireAge: number }): number =>
+  age === 'retirement' ? retireAge : age;
+
+/** Leave the year blank while the user is retyping an age or the starting year. */
+export const yearLabelAtAge = ({ plan, age }: { plan: ProjectionPlan; age: number }): string => {
+  const year = plan.startYear + age - plan.age;
+  return Number.isInteger(year) ? String(year) : '';
+};
+
 export const isFlowActive = ({
   flow,
   age,
@@ -78,8 +87,8 @@ export const isFlowActive = ({
   age: number;
   retireAge: number;
 }): boolean => {
-  const start = flow.start === 'retirement' ? retireAge : flow.start;
-  const end = flow.end === 'retirement' ? retireAge : (flow.end ?? start);
+  const start = resolveFlowAge({ age: flow.start, retireAge });
+  const end = resolveFlowAge({ age: flow.end ?? flow.start, retireAge });
 
   return age >= start && age <= end;
 };

@@ -44,7 +44,7 @@
               v-else
               :model-value="toFieldValue({ key: field.key })"
               type="number"
-              :decimals="field.kind === 'age' ? 0 : undefined"
+              :decimals="field.kind === 'percent' ? undefined : 0"
               :only-positive="!field.allowNegative"
               :label="field.label"
               :placeholder="field.placeholder"
@@ -88,18 +88,18 @@ import {
 import { type Component, computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
+import { yearLabelAtAge } from '../projection';
 import { getPlanErrors } from '../validate-plan';
 import FlowsEditor from './flows-editor.vue';
 
 type SectionKey = 'timeline' | 'cashFlow' | 'balances' | 'assumptions' | 'events';
-type NumberKey = Exclude<
-  { [Key in keyof ProjectionPlan]: ProjectionPlan[Key] extends number ? Key : never }[keyof ProjectionPlan],
-  'startYear'
->;
+type NumberKey = {
+  [Key in keyof ProjectionPlan]: ProjectionPlan[Key] extends number ? Key : never;
+}[keyof ProjectionPlan];
 
 interface PlanField {
   key: NumberKey;
-  kind: 'money' | 'percent' | 'age';
+  kind: 'money' | 'percent' | 'age' | 'year';
   label: string;
   placeholder: string;
   unit?: string;
@@ -152,11 +152,6 @@ const setNumber = ({ key, value }: { key: NumberKey; value: string | number | nu
 
 const formatAmount = ({ amount }: { amount: number }): string =>
   formatWholeOrCompactAmount({ amount, currencyCode: plan.value.currency });
-
-const yearAtAge = ({ age }: { age: number }): string => {
-  const year = plan.value.startYear + age - plan.value.age;
-  return Number.isInteger(year) ? String(year) : '';
-};
 
 const sections = computed<PlanSection[]>(() => {
   const { currency, startYear, age, retireAge, endAge, cash, investments, property, debt, flows } = plan.value;
@@ -230,11 +225,18 @@ const sections = computed<PlanSection[]>(() => {
       groups: [
         [
           {
+            key: 'startYear',
+            kind: 'year',
+            label: t('analytics.projections.inputs.fields.startYear.label'),
+            placeholder: t('analytics.projections.inputs.placeholders.year'),
+            hint: t('analytics.projections.inputs.fields.startYear.hint'),
+          },
+          {
             key: 'age',
             kind: 'age',
             label: t('analytics.projections.inputs.fields.age.label'),
             placeholder: agePlaceholder,
-            unit: String(startYear),
+            unit: Number.isInteger(startYear) ? String(startYear) : '',
             hint: t('analytics.projections.inputs.fields.age.hint'),
           },
           {
@@ -242,7 +244,7 @@ const sections = computed<PlanSection[]>(() => {
             kind: 'age',
             label: t('analytics.projections.inputs.fields.retireAge.label'),
             placeholder: agePlaceholder,
-            unit: yearAtAge({ age: retireAge }),
+            unit: yearLabelAtAge({ plan: plan.value, age: retireAge }),
             hint: t('analytics.projections.inputs.fields.retireAge.hint'),
           },
           {
@@ -250,7 +252,7 @@ const sections = computed<PlanSection[]>(() => {
             kind: 'age',
             label: t('analytics.projections.inputs.fields.endAge.label'),
             placeholder: agePlaceholder,
-            unit: yearAtAge({ age: endAge }),
+            unit: yearLabelAtAge({ plan: plan.value, age: endAge }),
             hint: t('analytics.projections.inputs.fields.endAge.hint'),
           },
         ],
