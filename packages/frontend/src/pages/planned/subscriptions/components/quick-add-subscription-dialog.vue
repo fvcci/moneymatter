@@ -83,7 +83,8 @@ const getInitialState = (): QuickAddFormState => ({
 const form = ref<QuickAddFormState>(getInitialState());
 const formError = ref<string | null>(null);
 
-const isInstallment = computed(() => form.value.type === SUBSCRIPTION_TYPES.installment);
+const isIncome = computed(() => form.value.transactionType === TRANSACTION_TYPES.income);
+const isInstallment = computed(() => !isIncome.value && form.value.type === SUBSCRIPTION_TYPES.installment);
 
 const transactionTypeDescription = computed(() =>
   form.value.transactionType === TRANSACTION_TYPES.income
@@ -118,7 +119,7 @@ const validationRules = computed(() => ({
     requiredForSubscription: helpers.withMessage(
       t('planned.subscriptions.form.validationSubscriptionRequiresAmount'),
       (value: number | null, siblings: QuickAddFormState) => {
-        if (siblings.type !== SUBSCRIPTION_TYPES.subscription) return true;
+        if (isIncome.value || siblings.type !== SUBSCRIPTION_TYPES.subscription) return true;
         return value !== null && value > 0;
       },
     ),
@@ -149,8 +150,8 @@ const validationRules = computed(() => ({
   nextPaymentDate: {
     requiredForInstallment: helpers.withMessage(
       t('planned.subscriptions.form.validationInstallmentRequiresSchedule'),
-      (value: Date | null, siblings: QuickAddFormState) => {
-        if (siblings.type !== SUBSCRIPTION_TYPES.installment) return true;
+      (value: Date | null) => {
+        if (!isInstallment.value) return true;
         return value != null;
       },
     ),
@@ -158,8 +159,8 @@ const validationRules = computed(() => ({
   maxOccurrences: {
     requiredForInstallment: helpers.withMessage(
       t('planned.subscriptions.form.validationInstallmentRequiresCount'),
-      (value: number | null, siblings: QuickAddFormState) => {
-        if (siblings.type !== SUBSCRIPTION_TYPES.installment) return true;
+      (value: number | null) => {
+        if (!isInstallment.value) return true;
         return value != null && value > 0;
       },
     ),
@@ -187,7 +188,11 @@ const { mutate: submit, isPending } = useMutation({
     // its `created` listener still needs (e.g. a pending candidate id).
     emit('created', created);
     isOpen.value = false;
-    router.push({ name: ROUTES_NAMES.plannedSubscriptionDetails, params: { id: created.id } });
+    router.push({
+      name: ROUTES_NAMES.plannedSubscriptionDetails,
+      params: { id: created.id },
+      query: created.transactionType === TRANSACTION_TYPES.income ? { tab: TRANSACTION_TYPES.income } : undefined,
+    });
   },
   onError: (error) => {
     formError.value =
@@ -215,7 +220,11 @@ const handleSubmit = () => {
           <InputField
             v-model="form.name"
             :label="$t('planned.subscriptions.form.nameLabel')"
-            :placeholder="$t('planned.subscriptions.form.namePlaceholder')"
+            :placeholder="
+              isIncome
+                ? $t('planned.subscriptions.form.incomeNamePlaceholder')
+                : $t('planned.subscriptions.form.namePlaceholder')
+            "
             :error-message="getFieldErrorMessage('form.name')"
             @blur="touchField('form.name')"
           />
@@ -236,7 +245,7 @@ const handleSubmit = () => {
         <p class="text-muted-foreground text-xs leading-snug">{{ transactionTypeDescription }}</p>
       </div>
 
-      <div class="flex flex-col gap-2">
+      <div v-if="!isIncome" class="flex flex-col gap-2">
         <Label class="text-sm font-medium">{{ $t('planned.subscriptions.form.typeLabel') }}</Label>
         <div class="grid grid-cols-3 gap-2">
           <button
@@ -269,7 +278,7 @@ const handleSubmit = () => {
           only-positive
           @blur="touchField('form.expectedAmount')"
         >
-          <template v-if="form.type === SUBSCRIPTION_TYPES.subscription" #label-after>
+          <template v-if="!isIncome && form.type === SUBSCRIPTION_TYPES.subscription" #label-after>
             <span class="text-destructive-text" aria-hidden="true">*</span>
           </template>
         </InputField>
@@ -321,7 +330,11 @@ const handleSubmit = () => {
       <div class="grid gap-2">
         <DateField
           :model-value="form.nextPaymentDate ?? undefined"
-          :label="$t('planned.subscriptions.quickAdd.nextPaymentLabel')"
+          :label="
+            isIncome
+              ? $t('planned.subscriptions.quickAdd.nextIncomeLabel')
+              : $t('planned.subscriptions.quickAdd.nextPaymentLabel')
+          "
           :error-message="getFieldErrorMessage('form.nextPaymentDate')"
           @update:model-value="(v: Date | null) => (form.nextPaymentDate = v)"
         />
@@ -329,7 +342,9 @@ const handleSubmit = () => {
           {{
             isInstallment
               ? $t('planned.subscriptions.form.installmentScheduleHint')
-              : $t('planned.subscriptions.quickAdd.nextPaymentHint')
+              : isIncome
+                ? $t('planned.subscriptions.quickAdd.nextIncomeHint')
+                : $t('planned.subscriptions.quickAdd.nextPaymentHint')
           }}
         </p>
 

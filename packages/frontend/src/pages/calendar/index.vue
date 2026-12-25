@@ -704,7 +704,11 @@ const openDetails = async ({ item }: { item: CalendarItem }) => {
   latestOpenId += 1;
   const openId = latestOpenId;
   if (item.kind === 'recurring') {
-    router.push({ name: ROUTES_NAMES.plannedSubscriptionDetails, params: { id: item.subscriptionId } });
+    router.push({
+      name: ROUTES_NAMES.plannedSubscriptionDetails,
+      params: { id: item.subscriptionId },
+      query: item.transactionType === TRANSACTION_TYPES.income ? { tab: TRANSACTION_TYPES.income } : undefined,
+    });
     return;
   }
   const { transaction } = item;

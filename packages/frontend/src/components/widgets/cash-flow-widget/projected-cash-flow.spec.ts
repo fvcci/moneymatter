@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { createI18n } from 'vue-i18n';
 
+import CashFlowWidget from './index.vue';
 import ProjectedCashFlow from './projected-cash-flow.vue';
 
 const { setIncludeRecurring, state } = vi.hoisted(() => ({
@@ -23,7 +24,12 @@ vi.mock('@/composable/formatters', () => ({
     formatCompactBaseCurrency: ({ amount }: { amount: number }) => maskAmountText({ text: `$${amount}` }),
   }),
 }));
+vi.mock('@/components/common/category-exclusions/use-category-exclusions-config', async () => {
+  const { ref } = await import('vue');
+  return { useCategoryExclusionsConfig: () => ({ excludedCategoryIds: ref([]) }) };
+});
 vi.mock('@/components/widgets/use-include-planned-config', () => ({
+  useWidgetConfigFlag: () => ({ isOn: true }),
   useScheduledConfig: () => ({ includeRecurring: state.includeRecurring, setIncludeRecurring, isSaving: false }),
 }));
 vi.mock('@/i18n', async (importOriginal) => ({
@@ -31,8 +37,23 @@ vi.mock('@/i18n', async (importOriginal) => ({
   ensureChunkLoaded: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('./use-cash-flow-data', async () => {
-  const { computed } = await import('vue');
+  const { computed, ref } = await import('vue');
   return {
+    useCashFlowData: () => ({
+      currentTotals: ref(totals({ income: 100, expenses: 150 })),
+      prevNetFlow: ref(50),
+      comparison: ref({ current: { ...JULY, netFlow: -50 }, previous: { ...JULY, netFlow: 50 } }),
+      usesElapsedDays: ref(false),
+      trailingSavingsRate: ref(30),
+      trendPeriods: ref([{ ...JULY, isCurrent: true }]),
+      unionPeriods: ref([]),
+      hasCurrentData: ref(true),
+      hasPrevData: ref(true),
+      canProject: ref(true),
+      upcoming: ref({ income: 200, expenses: 50 }),
+      isUpcomingError: ref(false),
+      estimateRange: ref(null),
+    }),
     useRemainingIncomeEstimate: ({ isEnabled }: { isEnabled: () => boolean }) =>
       computed(() => (isEnabled() ? state.estimate : null)),
   };
@@ -80,7 +101,7 @@ const i18n = createI18n({
           cashFlow: {
             includesWhatIf: 'what-if {amount}',
             noUpcomingIncome: 'no upcoming income',
-            recurringOff: 'Recurring payments are off.',
+            recurringOff: 'Recurring transactions are off.',
             upcomingSummary: '{income} in, {bills} out',
             estimateUse: 'use {amount}',
             estimateSource: '{from} to {to}',
@@ -133,6 +154,39 @@ beforeEach(() => {
 afterEach(() => {
   wrapper.unmount();
   areAmountsHidden.value = false;
+});
+
+it('switches the whole widget, including the trend and extra pay, without changing historical savings', async () => {
+  wrapper = mount(CashFlowWidget, {
+    props: { selectedPeriod: JULY },
+    global: {
+      plugins: [i18n],
+      stubs: {
+        WidgetWrapper: { template: '<div><slot /></div>' },
+        BudgetClosingBalance: { template: '<span data-testid="budget-scenario" />' },
+        ResponsiveTooltip: { template: '<div><slot /><slot name="content" /></div>' },
+      },
+    },
+  });
+  expect(byId('cf-income').text()).toContain('$100');
+  expect(byId('cf-expenses').text()).toContain('$150');
+  expect(byId('cf-savings-rate').text()).toBe('-50%');
+  expect(byId('cf-trend-net').text()).toBe('$-50');
+  await wrapper.get('[data-value="projected"]').trigger('click');
+  expect(byId('cf-income').text()).toContain('$300');
+  expect(byId('budget-scenario').exists()).toBe(true);
+  expect(byId('cf-expenses').text()).toContain('$200');
+  expect(byId('cf-savings-rate').text()).toBe('33%');
+  expect(byId('cf-trend-net').text()).toBe('$100');
+  await enterPay({ amount: '300' });
+  expect(byId('cf-income').text()).toContain('$400');
+  expect(byId('budget-scenario').exists()).toBe(false);
+  expect(byId('cf-savings-rate').text()).toBe('50%');
+  expect(byId('cf-trend-net').text()).toBe('$200');
+  expect(byId('cf-trailing-savings').text()).toBe('30%');
+  await wrapper.get('[data-value="recorded"]').trigger('click');
+  expect(byId('cf-trend-net').text()).toBe('$-50');
+  expect(byId('cf-trailing-savings').text()).toBe('30%');
 });
 
 describe('ProjectedCashFlow', () => {
@@ -239,7 +293,7 @@ describe('ProjectedCashFlow', () => {
   it('says when recurring payments are off and turns them on', async () => {
     state.includeRecurring = false;
     mountProjection();
-    expect(byId('cf-projection-caption').text()).toContain('Recurring payments are off.');
+    expect(byId('cf-projection-caption').text()).toContain('Recurring transactions are off.');
     await byId('cf-projection-include-recurring').trigger('click');
     expect(setIncludeRecurring).toHaveBeenCalledWith({ value: true });
   });

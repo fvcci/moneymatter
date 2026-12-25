@@ -224,7 +224,7 @@
               "aiKeysTerm": "AI API keys",
               "aiKeys": "{term} — stored encrypted, so you'll re-enter them after restoring."
             },
-            "included": "Everything else — accounts, transactions, categories, budgets, trackers, investments, loans, tags, payees and subscriptions — is included."
+            "included": "Everything else — accounts, transactions, categories, budgets, trackers, investments, loans, tags, payees and recurring transactions — is included."
           }
         },
         "restore": {

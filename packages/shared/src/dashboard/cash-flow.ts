@@ -1,7 +1,18 @@
-import { parseISO } from 'date-fns';
+import {
+  addDays,
+  addMonths,
+  differenceInCalendarDays,
+  endOfDay,
+  isSameDay,
+  min,
+  parseISO,
+  startOfDay,
+  subDays,
+  subMonths,
+} from 'date-fns';
 
 import { type CashFlowPeriodData, MAX_CURRENCY_DECIMALS } from '../types';
-import { getPrevPeriod } from './pay-period';
+import { getPayPeriod, getPrevPeriod, isFullMonthPeriod, isMonthAligned } from './pay-period';
 
 export interface DatePeriod {
   from: Date;
@@ -16,7 +27,7 @@ export interface CashFlowTotals {
   income: number;
   expenses: number;
   netFlow: number;
-  // percentage (0-100)
+  // Whole percentage. The report uses zero for missing income.
   savingsRate: number;
 }
 
@@ -41,7 +52,60 @@ export function computeTrendPeriods({
   return periods;
 }
 
-/** Past bars group monthly buckets by start day. Only the current bar uses the exact selected range. */
+const SAVINGS_MONTHS = 3;
+
+export function getCashFlowRanges({ period, today, payday }: { period: DatePeriod; today: Date; payday: number }) {
+  const windows = computeTrendPeriods({ ...period, payday });
+  const previous = getPrevPeriod({ period, payday });
+  const aligned = isMonthAligned({ period, payday });
+  const alignToPayday = isFullMonthPeriod({ period, payday });
+  const nextDay = addDays(startOfDay(period.to), 1);
+  const activeMonth =
+    aligned && isSameDay(addMonths(period.from, 1), nextDay) && today >= startOfDay(period.from) && today < nextDay;
+  // A shorter previous month caps both sides of the comparison, never the reported totals.
+  const offset = Math.min(
+    differenceInCalendarDays(today, period.from),
+    differenceInCalendarDays(previous.to, previous.from),
+  );
+  const comparison = activeMonth
+    ? {
+        current: { from: period.from, to: endOfDay(addDays(period.from, offset)) },
+        previous: { from: previous.from, to: endOfDay(addDays(previous.from, offset)) },
+      }
+    : { current: period, previous };
+
+  const { from: cutoff } = getPayPeriod({
+    date: min([nextDay, today]),
+    payday: alignToPayday || !aligned ? payday : 1,
+  });
+  const trailing = { from: subMonths(cutoff, SAVINGS_MONTHS), to: endOfDay(subDays(cutoff, 1)) };
+  // Custom windows can start partway through a month. Distant future windows can miss the history entirely.
+  const needsTrailingQuery = !aligned || trailing.from < windows[0].from;
+  // Only the active single month needs partial buckets. Its six trend months fit the daily endpoint limit.
+  const granularity = activeMonth ? ('daily' as const) : ('monthly' as const);
+  return { windows, previous, aligned, alignToPayday, comparison, trailing, needsTrailingQuery, granularity };
+}
+
+export function computeRecordedComparison({
+  ranges,
+  periods,
+  posted,
+  previousNetFlow,
+}: {
+  ranges: ReturnType<typeof getCashFlowRanges>;
+  periods: Pick<CashFlowPeriodData, 'periodStart' | 'income' | 'expenses'>[];
+  posted: CashFlowTotals;
+  previousNetFlow: number;
+}) {
+  const { current, previous } = ranges.comparison;
+  const daily = ranges.granularity === 'daily';
+  return {
+    current: { ...current, netFlow: daily ? sliceCashFlowTotals({ periods, ...current }).netFlow : posted.netFlow },
+    previous: { ...previous, netFlow: daily ? sliceCashFlowTotals({ periods, ...previous }).netFlow : previousNetFlow },
+  };
+}
+
+/** Past bars group report buckets by start day. Only the current bar uses the exact selected range. */
 export function computeTrendBuckets({
   windows,
   periods,
@@ -65,23 +129,15 @@ export function computeTrendBuckets({
       }
     }
 
-    return { ...bucket, ...totals };
+    return {
+      ...bucket,
+      income: roundAmount({ amount: totals.income }),
+      netFlow: roundAmount({ amount: totals.netFlow }),
+    };
   });
 }
 
-/**
- * Aggregates the monthly buckets whose start falls inside [from, to] into a
- * single totals object.
- *
- * The cash-flow widget fetches one wide monthly span and slices the current and
- * previous months out of it instead of firing a request per month. This mirrors
- * the endpoint's own totals math (totals = sum of periods, savingsRate =
- * round(netFlow / income * 100)), so a slice of the wide response is identical
- * to a dedicated narrow-range call.
- *
- * Only valid for month-aligned ranges: a partial month can't be reconstructed
- * from a whole-month bucket, so callers fall back to a dedicated call there.
- */
+/** Use whole buckets only. A partial month needs daily data or an exact report. */
 export function sliceCashFlowTotals({
   periods,
   from,
@@ -105,7 +161,9 @@ export function sliceCashFlowTotals({
     }
   }
 
-  const netFlow = income - expenses;
+  income = roundAmount({ amount: income });
+  expenses = roundAmount({ amount: expenses });
+  const netFlow = roundAmount({ amount: income - expenses });
   const savingsRate = computeSavingsRate({ income, netFlow }) ?? 0;
 
   return { income, expenses, netFlow, savingsRate };
@@ -153,4 +211,19 @@ export function computeProjectedNet({
   whatIfPay: number;
 }): number {
   return roundAmount({ amount: postedNet + upcoming.income - upcoming.expenses + whatIfPay });
+}
+
+export function computeProjectedTotals({
+  posted,
+  upcoming,
+  whatIfPay = 0,
+}: {
+  posted: CashFlowTotals;
+  upcoming: UpcomingCashFlow;
+  whatIfPay?: number;
+}): CashFlowTotals {
+  const income = roundAmount({ amount: posted.income + upcoming.income + whatIfPay });
+  const expenses = roundAmount({ amount: posted.expenses + upcoming.expenses });
+  const netFlow = computeProjectedNet({ postedNet: posted.netFlow, upcoming, whatIfPay });
+  return { income, expenses, netFlow, savingsRate: computeSavingsRate({ income, netFlow }) ?? 0 };
 }

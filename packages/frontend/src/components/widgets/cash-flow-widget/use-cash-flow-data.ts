@@ -1,7 +1,6 @@
 import { getCashFlow } from '@/api/stats';
 import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
 import { useUserSettings } from '@/composable/data-queries/user-settings';
-import { getPrevPeriod, isFullMonthPeriod, isMonthAligned } from '@/composable/use-period-navigation';
 import { useRootStore } from '@/stores';
 import { useQuery } from '@tanstack/vue-query';
 import { useNow } from '@vueuse/core';
@@ -13,30 +12,17 @@ import {
   type CashFlowTotals,
   type DatePeriod,
   type UpcomingCashFlow,
-  computeTrendPeriods,
+  computeRecordedComparison,
+  computeSavingsRate,
   computeUpcoming,
+  getCashFlowRanges,
   getRemainingEstimateRange,
   sliceCashFlowTotals,
 } from './helpers';
 
 const ZERO_TOTALS: CashFlowTotals = { income: 0, expenses: 0, netFlow: 0, savingsRate: 0 };
 
-/**
- * Owns all cash-flow data loading for the widget.
- *
- * The widget renders three things over three date ranges: the current period,
- * the previous period (for the "vs previous" badge) and the previous few periods
- * (for the trend bars). When the selected period is a whole calendar month those
- * ranges are month-aligned, so a single monthly call over the widest span
- * (`unionRange`) contains every month they need and the current/previous months
- * are sliced from it. Non-month-aligned (custom) ranges can't be reconstructed
- * from monthly buckets, so the current and previous periods fall back to their
- * own exact calls there.
- *
- * All of those count posted money only. For a period that has not ended, one more
- * call over the selected period adds the scheduled sources the user counts, and
- * `upcoming` is its difference from the posted totals.
- */
+/** History supplies the trend and the aligned totals. Custom ranges need their own exact reports. */
 export function useCashFlowData({
   selectedPeriod,
   excludedCategoryIds,
@@ -58,21 +44,13 @@ export function useCashFlowData({
   const payday = computed(() => userSettings.value?.payday ?? 1);
   const isReady = computed(() => isAppInitialized.value && !isSettingsPending.value);
 
-  const isFullMonth = computed(() => isMonthAligned({ period: selectedPeriod(), payday: payday.value }));
-  // A calendar month keeps calendar buckets even when a payday is set.
-  const alignToPayday = computed(() => isFullMonthPeriod({ period: selectedPeriod(), payday: payday.value }));
-  const prevPeriod = computed(() => getPrevPeriod({ period: selectedPeriod(), payday: payday.value }));
-  const trendPeriods = computed(() => computeTrendPeriods({ ...selectedPeriod(), payday: payday.value }));
-
-  const trendRange = computed(() => {
-    const past = trendPeriods.value.filter((p) => !p.isCurrent);
-    return { from: past[0]!.from, to: past[past.length - 1]!.to };
-  });
-
-  // Widest span the widget needs: the start of the trend range through the end
-  // of the current period. In the month-aligned case this single monthly call
-  // covers the current month, the previous month and every trend month.
-  const unionRange = computed(() => ({ from: trendRange.value.from, to: selectedPeriod().to }));
+  const now = useNow({ interval: 60_000 });
+  const ranges = computed(() =>
+    getCashFlowRanges({ period: selectedPeriod(), payday: payday.value, today: now.value }),
+  );
+  const isFullMonth = computed(() => ranges.value.aligned);
+  const prevPeriod = computed(() => ranges.value.previous);
+  const trendPeriods = computed(() => ranges.value.windows);
 
   const {
     data: unionData,
@@ -85,13 +63,14 @@ export function useCashFlowData({
       periodQueryKey.value,
       excludedKey.value,
       payday.value,
+      ranges.value.granularity,
     ]),
     queryFn: () =>
       getCashFlow({
-        from: unionRange.value.from,
-        to: unionRange.value.to,
-        granularity: 'monthly',
-        alignToPayday: alignToPayday.value,
+        from: trendPeriods.value[0].from,
+        to: selectedPeriod().to,
+        granularity: ranges.value.granularity,
+        alignToPayday: ranges.value.alignToPayday,
         excludedCategoryIds: excludedParam.value,
         excludePlanned: true,
       }),
@@ -134,7 +113,24 @@ export function useCashFlowData({
     enabled: useExactRanges,
   });
 
-  const now = useNow({ interval: 60_000 });
+  const { data: trailingData, isFetching: isTrailingFetching } = useQuery({
+    queryKey: computed(() => [
+      ...VUE_QUERY_CACHE_KEYS.widgetCashFlowPrev,
+      'trailing-savings',
+      ranges.value.trailing.from.toISOString(),
+      excludedKey.value,
+    ]),
+    queryFn: () =>
+      getCashFlow({
+        ...ranges.value.trailing,
+        granularity: 'monthly',
+        excludedCategoryIds: excludedParam.value,
+        excludePlanned: true,
+      }),
+    staleTime: Infinity,
+    enabled: computed(() => isReady.value && ranges.value.needsTrailingQuery),
+  });
+
   const canProject = computed(() => now.value <= endOfDay(selectedPeriod().to));
   const hasScheduledSources = computed(() => includePlanned.value || includeRecurring.value);
   const needsScheduled = computed(() => isReady.value && canProject.value && hasScheduledSources.value);
@@ -196,6 +192,21 @@ export function useCashFlowData({
 
   const unionPeriods = computed(() => unionData.value?.periods ?? []);
 
+  const comparison = computed(() =>
+    computeRecordedComparison({
+      ranges: ranges.value,
+      periods: unionPeriods.value,
+      posted: currentTotals.value,
+      previousNetFlow: prevNetFlow.value,
+    }),
+  );
+  const trailingSavingsRate = computed(() => {
+    const totals = ranges.value.needsTrailingQuery
+      ? trailingData.value?.totals
+      : sliceCashFlowTotals({ periods: unionPeriods.value, ...ranges.value.trailing });
+    return totals && computeSavingsRate(totals);
+  });
+
   const isPostedFetching = computed(() => (isFullMonth.value ? isUnionFetching.value : isCurrentFetching.value));
   const isPostedError = computed(() => (isFullMonth.value ? isUnionError.value : isCurrentError.value));
 
@@ -230,7 +241,12 @@ export function useCashFlowData({
   );
 
   const isFetching = computed(
-    () => isUnionFetching.value || isCurrentFetching.value || isPrevFetching.value || isScheduledFetching.value,
+    () =>
+      isUnionFetching.value ||
+      isCurrentFetching.value ||
+      isPrevFetching.value ||
+      isTrailingFetching.value ||
+      isScheduledFetching.value,
   );
   const isInitialLoading = computed(() => (isFetching.value || !isReady.value) && !hasCurrentData.value);
   const isCurrentEmpty = computed(
@@ -244,6 +260,9 @@ export function useCashFlowData({
 
   return {
     currentTotals,
+    comparison,
+    usesElapsedDays: computed(() => ranges.value.granularity === 'daily'),
+    trailingSavingsRate,
     prevNetFlow,
     trendPeriods,
     unionPeriods,

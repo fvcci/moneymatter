@@ -8,6 +8,7 @@ import { useFormatCurrency } from '@/composable/formatters';
 import { useDateLocale } from '@/composable/use-date-locale';
 import { cn } from '@/lib/utils';
 import { useAccountsStore, useCategoriesStore } from '@/stores';
+import { TRANSACTION_TYPES } from '@bt/shared/types';
 import { CheckIcon, LinkIcon, Loader2Icon, RepeatIcon, SkipForwardIcon } from '@lucide/vue';
 import { parseISO } from 'date-fns';
 import { storeToRefs } from 'pinia';
@@ -120,7 +121,11 @@ const formattedAmount = computed(() =>
         >
           <Loader2Icon v-if="rowPendingAction === 'mark-paid'" class="size-3.5 animate-spin" />
           <CheckIcon v-else class="size-3.5" />
-          {{ $t('calendar.actions.markPaid') }}
+          {{
+            item.kind === 'recurring' && item.transactionType === TRANSACTION_TYPES.income
+              ? $t('dialogs.subscriptionMarkPaid.confirmReceived')
+              : $t('calendar.actions.markPaid')
+          }}
         </Button>
         <DesktopOnlyTooltip v-if="actions.canLink" :content="$t('calendar.actions.link')">
           <Button

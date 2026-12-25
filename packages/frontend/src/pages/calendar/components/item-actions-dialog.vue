@@ -3,6 +3,7 @@ import ResponsiveDialog from '@/components/common/responsive-dialog.vue';
 import { Button } from '@/components/lib/ui/button';
 import { useFormatCurrency } from '@/composable/formatters';
 import { useDateLocale } from '@/composable/use-date-locale';
+import { TRANSACTION_TYPES } from '@bt/shared/types';
 import { CheckIcon, ChevronRightIcon, LinkIcon, SkipForwardIcon } from '@lucide/vue';
 import { parseISO } from 'date-fns';
 import { computed } from 'vue';
@@ -62,7 +63,11 @@ const run = ({ event }: { event: 'mark-paid' | 'skip' | 'link' | 'open-details' 
         @click="run({ event: 'mark-paid' })"
       >
         <CheckIcon class="size-4" />
-        {{ $t('calendar.actions.markPaid') }}
+        {{
+          item.kind === 'recurring' && item.transactionType === TRANSACTION_TYPES.income
+            ? $t('dialogs.subscriptionMarkPaid.confirmReceived')
+            : $t('calendar.actions.markPaid')
+        }}
       </Button>
       <Button v-if="actions.canLink" variant="outline" :disabled="isActionPending" @click="run({ event: 'link' })">
         <LinkIcon class="size-4" />

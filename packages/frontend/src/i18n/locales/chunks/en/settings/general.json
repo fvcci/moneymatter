@@ -114,13 +114,13 @@
       },
       "showUpcomingTransactions": {
         "label": "Show upcoming transactions",
-        "description": "Pin a section with your pending planned transactions and with scheduled payments that are overdue or due within the next 3 days at the top of the transactions list.",
+        "description": "Pin pending planned transactions and recurring transactions overdue or due within 3 days to the top of your list.",
         "successNotification": "Upcoming transactions setting updated",
         "errorNotification": "Failed to update upcoming transactions setting"
       },
       "forceIncludeScheduled": {
         "label": "Include scheduled transactions in all widgets",
-        "description": "Dashboard widgets count planned transactions and recurring payments. Spending pace keeps its own setting.",
+        "description": "Dashboard widgets count planned and recurring transactions. Spending pace keeps its own setting.",
         "successNotification": "Setting saved"
       },
       "transactionFields": {
@@ -183,8 +183,8 @@
           "description": "Price alerts on securities in your portfolio watchlists. Each alert can also turn its own channels off."
         },
         "subscriptionReminders": {
-          "label": "Payment reminders",
-          "description": "Reminders before a recurring payment is due. Email also needs the email option on the payment itself."
+          "label": "Recurring transaction reminders",
+          "description": "Get reminders before recurring transactions are due. For email reminders, also enable email on the transaction."
         },
         "invitations": {
           "label": "Invitations",

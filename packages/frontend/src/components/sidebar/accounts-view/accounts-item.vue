@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { METAINFO_FROM_TYPE } from '@/common/const/bank-providers';
 import AccountLogo from '@/components/common/account-logo.vue';
 import ResponsiveTooltip from '@/components/common/responsive-tooltip.vue';
 import Button from '@/components/lib/ui/button/Button.vue';
@@ -21,6 +22,12 @@ const { displayBalance } = useAccountDisplayBalance({ account: toRef(() => props
 const { isSharedWithCaller, ownerHandle, isHouseholdGranted } = useAccountAccess(toRef(() => props.account));
 
 const { isAccountNeedingReauth } = useSyncStatus();
+
+const providerNameKey = computed(() =>
+  props.account.bankDataProviderConnectionId
+    ? METAINFO_FROM_TYPE[props.account.bankProviderType ?? props.account.type]?.nameKey
+    : undefined,
+);
 
 const needsReauth = computed(() => isAccountNeedingReauth(props.account));
 </script>
@@ -48,7 +55,10 @@ const needsReauth = computed(() => isAccountNeedingReauth(props.account));
             />
           </DesktopOnlyTooltip>
           <AccountLogo :account="account" class="size-5 shrink-0 rounded-md" />
-          <span class="truncate text-sm">{{ account.name }}</span>
+          <span class="flex min-w-0 flex-col items-start">
+            <span class="w-full truncate text-left text-sm">{{ account.name }}</span>
+            <span v-if="providerNameKey" class="text-muted-foreground text-xs">{{ $t(providerNameKey) }}</span>
+          </span>
           <ResponsiveTooltip
             v-if="needsReauth"
             :content="$t('sidebar.accountsView.needsReauthTooltip')"

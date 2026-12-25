@@ -267,7 +267,7 @@
         "manual": "Вручну",
         "ai": "AI",
         "user_rule": "Користувацьке правило",
-        "subscription_rule": "Правило регулярного платежу",
+        "subscription_rule": "Правило регулярної транзакції",
         "payee_rule": "Правило отримувача"
       },
       "viewToggle": {
@@ -364,8 +364,8 @@
           "refund": "Прив'язка повернення до «{name}»",
           "tracker": "Трекер «{name}»",
           "group": "Група «{name}»",
-          "subscription": "Регулярний платіж «{name}»",
-          "subscriptionPeriod": "Регулярний платіж до {name}",
+          "subscription": "Регулярна транзакція «{name}»",
+          "subscriptionPeriod": "Регулярна транзакція за {name}",
           "unnamed": "Без назви"
         }
       }

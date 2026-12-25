@@ -419,7 +419,7 @@ describe('Spending Pace category exclusions', () => {
           CategoryCircle: true,
           SlidingPanels: { template: '<div><slot name="main" /><slot name="spikes" /></div>' },
           InputField: true,
-          ResponsiveTooltip: true,
+          ResponsiveTooltip: { template: '<span><slot /></span>' },
         },
       },
     });
@@ -494,6 +494,7 @@ describe('Spending Pace category exclusions', () => {
     await flushPromises();
     expect(save).toHaveBeenCalledWith({ id: 'pace', config: { excludedCategoryIds: ['group'] } });
     expect(wrapper.get('[data-testid="sp-excluded-badge"]').text()).toBe('2');
+    expect(wrapper.get('[data-testid="sp-excluded-badge"]').attributes('aria-label')).toContain('Child');
     await wrapper.get('[data-testid="sp-exclude-categories-btn"]').trigger('click');
     expect(wrapper.get('[data-testid="ec-chips"]').text()).toContain('Child');
     await wrapper.get('[data-testid="ec-clear-all"]').trigger('click');
@@ -666,7 +667,7 @@ describe('Spending Pace category exclusions', () => {
     expect(loadTransactions).toHaveBeenCalledTimes(3);
     expect(wrapper.text()).not.toContain('Moved expense');
     expect(wrapper.text()).toContain('Visible expense');
-    expect(wrapper.get('[data-testid="sp-excluded-badge"]').text()).toBe('1');
+    expect(wrapper.get('[data-testid="sp-excluded-badge"]').text()).toBe('Group');
     wrapper.unmount();
   });
 

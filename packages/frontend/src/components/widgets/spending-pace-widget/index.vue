@@ -489,7 +489,7 @@ const isEmpty = computed(() => !hasHistory.value && pace.value.spent === 0);
     <template #title>
       <span class="inline-flex items-center gap-1">
         {{ $t('dashboard.widgets.registry.spendingPace.name') }}
-        <ExcludedCountBadge v-if="menuCategoryIds.length" :count="menuCategoryIds.length" test-id="sp-excluded-badge" />
+        <ExcludedCountBadge v-if="menuCategoryIds.length" :category-ids="menuCategoryIds" test-id="sp-excluded-badge" />
       </span>
     </template>
 

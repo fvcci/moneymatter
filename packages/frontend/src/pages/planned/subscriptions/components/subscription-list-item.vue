@@ -14,6 +14,7 @@ import { DesktopOnlyTooltip } from '@/components/lib/ui/tooltip';
 import { useFormatCurrency } from '@/composable/formatters';
 import { maskAmountText } from '@/js/helpers/formatters';
 import { cn } from '@/lib/utils';
+import { TRANSACTION_TYPES } from '@bt/shared/types';
 import { CheckIcon, CirclePauseIcon, MoreHorizontalIcon, RepeatIcon, Trash2Icon } from '@lucide/vue';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -40,6 +41,12 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const { formatAmountByCurrencyCode } = useFormatCurrency();
 
+const isIncome = computed(() => props.subscription.transactionType === TRANSACTION_TYPES.income);
+const markLabel = computed(() =>
+  isIncome.value
+    ? t('dialogs.subscriptionMarkPaid.confirmReceived')
+    : t('planned.subscriptions.periods.tooltips.markAsPaid'),
+);
 const formattedAmount = computed<string | null>(() => {
   const { expectedAmount, expectedCurrencyCode } = props.subscription;
   if (!expectedAmount || !expectedCurrencyCode) return null;
@@ -93,7 +100,7 @@ const due = computed<{ label: string; chipClass: string } | null>(() => {
       <div class="min-w-0">
         <div class="flex min-w-0 items-center gap-2">
           <h3 class="min-w-0 truncate font-medium">{{ subscription.name }}</h3>
-          <SubscriptionTypeBadge :type="subscription.type" class="shrink-0" />
+          <SubscriptionTypeBadge v-if="!isIncome" :type="subscription.type" class="shrink-0" />
           <span
             v-if="isCompleted"
             class="bg-success-text/10 text-success-text inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs"
@@ -129,7 +136,14 @@ const due = computed<{ label: string; chipClass: string } | null>(() => {
           <template v-if="installmentProgress">
             <span aria-hidden="true">&middot;</span>
             <span class="whitespace-nowrap">
-              {{ $t('planned.subscriptions.progress.paidOfTotal', installmentProgress!) }}
+              {{
+                $t(
+                  isIncome
+                    ? 'planned.subscriptions.progress.receivedOfTotal'
+                    : 'planned.subscriptions.progress.paidOfTotal',
+                  installmentProgress!,
+                )
+              }}
             </span>
           </template>
         </p>
@@ -174,11 +188,14 @@ const due = computed<{ label: string; chipClass: string } | null>(() => {
       </div>
 
       <div class="@[700px]:col-start-5 @[700px]:row-start-1">
-        <DesktopOnlyTooltip
-          v-if="subscription.currentPeriod"
-          :content="$t('planned.subscriptions.periods.tooltips.markAsPaid')"
-        >
-          <Button variant="soft-success" size="icon-sm" :disabled="isMarkingPaid" @click="emit('pay', subscription)">
+        <DesktopOnlyTooltip v-if="subscription.currentPeriod" :content="markLabel">
+          <Button
+            variant="soft-success"
+            size="icon-sm"
+            :aria-label="markLabel"
+            :disabled="isMarkingPaid"
+            @click="emit('pay', subscription)"
+          >
             <CheckIcon class="size-4" />
           </Button>
         </DesktopOnlyTooltip>

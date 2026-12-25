@@ -56,9 +56,9 @@
         "description": "Set a target for a trip, a car or a safety cushion and watch your progress grow."
       },
       "subscriptions": {
-        "label": "Subscriptions",
-        "title": "Never miss a recurring payment",
-        "description": "Track subscriptions and planned payments, see what they cost each month and get reminded before they're due."
+        "label": "Recurring transactions",
+        "title": "Track recurring income and expenses",
+        "description": "See your monthly totals and set reminders for upcoming transactions."
       },
       "investments": {
         "label": "Investments",

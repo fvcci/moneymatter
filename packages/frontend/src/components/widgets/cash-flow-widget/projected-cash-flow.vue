@@ -20,7 +20,7 @@ import {
   type CashFlowTotals,
   type DatePeriod,
   type UpcomingCashFlow,
-  computeProjectedNet,
+  computeProjectedTotals,
   computeRemainingWhatIfPay,
 } from './helpers';
 import { useRemainingIncomeEstimate } from './use-cash-flow-data';
@@ -88,15 +88,18 @@ watch(whatIfPay, (extra) => {
   if (extra === 0) clearWhatIf();
 });
 
-const projectedNet = computed(() =>
+const projectedTotals = computed(() =>
   props.upcoming
-    ? computeProjectedNet({
-        postedNet: props.posted.netFlow,
+    ? computeProjectedTotals({
+        posted: props.posted,
         upcoming: props.upcoming,
         whatIfPay: whatIfPay.value ?? 0,
       })
     : null,
 );
+
+const projectedNet = computed(() => projectedTotals.value?.netFlow ?? null);
+defineExpose({ projectedTotals, whatIfPay });
 
 const caption = computed(() => {
   if (!props.upcoming) return '';
@@ -146,26 +149,30 @@ const netColorClass = ({ amount }: { amount: number }) =>
         <Button
           variant="ghost"
           class="flex h-auto w-full flex-col items-stretch gap-0.5 p-0 text-left whitespace-normal"
+          :aria-label="$t('dashboard.widgets.cashFlow.projectionDetails')"
           data-testid="cf-projection-trigger"
         >
-          <span class="text-muted-foreground flex items-center justify-between gap-1 text-xs font-medium">
-            {{ $t('dashboard.widgets.cashFlow.projected') }}
-            <ChevronRightIcon class="size-4 shrink-0" />
-          </span>
-          <FitAmount
-            v-if="projectedNet !== null"
-            :value="projectedNet"
-            signed
-            :class="
-              cn('font-bold tracking-tight', isShort ? 'text-xl' : 'text-2xl', netColorClass({ amount: projectedNet }))
-            "
-            data-testid="cf-projected-net"
-          />
-          <span v-else-if="hasError" class="text-sm">
-            {{ $t('dashboard.widgets.cashFlow.projectionError') }}
-          </span>
-          <span v-else :class="cn('flex items-center', isShort ? 'h-7' : 'h-8')" aria-hidden="true">
-            <span class="bg-muted h-5 w-24 animate-pulse rounded" />
+          <span class="flex items-center gap-1">
+            <FitAmount
+              v-if="projectedNet !== null"
+              :value="projectedNet"
+              signed
+              :class="
+                cn(
+                  'flex-1 font-bold tracking-tight',
+                  isShort ? 'text-xl' : 'text-2xl',
+                  netColorClass({ amount: projectedNet }),
+                )
+              "
+              data-testid="cf-projected-net"
+            />
+            <span v-else-if="hasError" class="text-sm">
+              {{ $t('dashboard.widgets.cashFlow.projectionError') }}
+            </span>
+            <span v-else :class="cn('flex items-center', isShort ? 'h-7' : 'h-8')" aria-hidden="true">
+              <span class="bg-muted h-5 w-24 animate-pulse rounded" />
+            </span>
+            <ChevronRightIcon class="text-muted-foreground ml-auto size-4 shrink-0" />
           </span>
           <span v-if="caption" class="text-muted-foreground text-xs font-normal" data-testid="cf-projection-caption">
             <span v-if="!includeRecurring" class="block">{{ $t('dashboard.widgets.cashFlow.recurringOff') }}</span>

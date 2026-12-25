@@ -8,13 +8,13 @@ import { useNotificationCenter } from '@/components/notification-center';
 import { useInvalidateSubscriptionQueries, useSubscriptionsList } from '@/composable/data-queries/subscriptions';
 import { type Period } from '@/composable/use-period-navigation';
 import { ROUTES_NAMES } from '@/routes';
-import { SUBSCRIPTION_TYPES } from '@bt/shared/types';
+import { SUBSCRIPTION_TYPES, TRANSACTION_TYPES } from '@bt/shared/types';
 import { useLocalStorage, useNow } from '@vueuse/core';
 import { addYears, endOfMonth, isWithinInterval, parseISO, startOfDay } from 'date-fns';
 import { CircleAlertIcon, PlusIcon, RepeatIcon, SearchIcon } from '@lucide/vue';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import DiscoverCandidatesDialog from './components/discover-candidates-dialog.vue';
 import QuickAddSubscriptionDialog from './components/quick-add-subscription-dialog.vue';
@@ -36,17 +36,25 @@ import {
 
 const { t } = useI18n();
 const router = useRouter();
+const route = useRoute();
 const invalidateSubscriptionQueries = useInvalidateSubscriptionQueries();
 const { addSuccessNotification, addErrorNotification } = useNotificationCenter();
 
 const isCreateDialogOpen = ref(false);
 const isDiscoverDialogOpen = ref(false);
 const deleteTarget = ref<SubscriptionListItem | null>(null);
-const activeFilter = ref<SubscriptionTypeFilter>(ALL_TYPES_FILTER);
-
-const setActiveFilter = (value: string) => {
-  if (isSubscriptionTypeFilter(value)) activeFilter.value = value;
-};
+const isIncome = computed(() => route.query.tab === TRANSACTION_TYPES.income);
+const transactionType = computed(() => (isIncome.value ? TRANSACTION_TYPES.income : TRANSACTION_TYPES.expense));
+const tabs = computed(() => [
+  { value: TRANSACTION_TYPES.expense, label: t('planned.subscriptions.expenses') },
+  { value: TRANSACTION_TYPES.income, label: t('planned.subscriptions.form.transactionTypeIncome') },
+]);
+const addLabel = computed(() =>
+  isIncome.value ? t('planned.subscriptions.addIncome') : t('planned.subscriptions.addExpense'),
+);
+const activeFilter = computed<SubscriptionTypeFilter>(() =>
+  !isIncome.value && isSubscriptionTypeFilter(route.query.type) ? route.query.type : ALL_TYPES_FILTER,
+);
 
 // Single clock for the page: grouping and every row read the same value, so a
 // tick past midnight moves them together instead of drifting apart.
@@ -79,7 +87,7 @@ const {
 const filteredSubscriptions = computed(() => {
   if (!subscriptions.value) return [];
 
-  let result = subscriptions.value;
+  let result = subscriptions.value.filter((s) => s.transactionType === transactionType.value);
 
   if (activeFilter.value !== ALL_TYPES_FILTER) {
     result = result.filter((s) => s.type === activeFilter.value);
@@ -138,6 +146,7 @@ const navigateToDetail = ({ subscription, hash }: { subscription: SubscriptionLi
   router.push({
     name: ROUTES_NAMES.plannedSubscriptionDetails,
     params: { id: subscription.id },
+    query: { tab: route.query.tab, type: route.query.type },
     hash,
   });
 };
@@ -153,15 +162,20 @@ function payPeriod({ subscription }: { subscription: SubscriptionListItem }) {
 </script>
 
 <template>
-  <div>
+  <div class="@container">
     <!-- Page Header -->
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6 sm:gap-4">
-      <div>
-        <h1 class="text-xl font-semibold tracking-tight sm:text-2xl">{{ $t('planned.subscriptions.title') }}</h1>
-        <p class="text-muted-foreground mt-1 hidden text-sm sm:block">{{ $t('planned.subscriptions.description') }}</p>
-      </div>
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-2 @lg:mb-6 @lg:gap-4">
+      <h1 class="text-xl font-semibold tracking-tight @lg:text-2xl">{{ $t('planned.subscriptions.title') }}</h1>
+    </div>
+
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <PillTabs
+        :model-value="transactionType"
+        :items="tabs"
+        @update:model-value="router.replace({ query: { ...route.query, tab: $event, type: undefined } })"
+      />
       <div class="flex shrink-0 gap-2">
-        <DesktopOnlyTooltip :content="$t('planned.subscriptions.candidates.discover')">
+        <DesktopOnlyTooltip v-if="!isIncome" :content="$t('planned.subscriptions.candidates.discover')">
           <Button
             variant="outline"
             size="sm"
@@ -169,27 +183,32 @@ function payPeriod({ subscription }: { subscription: SubscriptionListItem }) {
             @click="isDiscoverDialogOpen = true"
           >
             <SearchIcon class="size-4" />
-            <span class="hidden sm:inline">{{ $t('planned.subscriptions.candidates.discover') }}</span>
+            <span class="hidden @lg:inline">{{ $t('planned.subscriptions.candidates.discover') }}</span>
           </Button>
         </DesktopOnlyTooltip>
         <Button size="sm" @click="isCreateDialogOpen = true">
           <PlusIcon class="size-4" />
-          <span class="sm:hidden">{{ $t('planned.subscriptions.addSubscriptionShort') }}</span>
-          <span class="hidden sm:inline">{{ $t('planned.subscriptions.addSubscription') }}</span>
+          {{ addLabel }}
         </Button>
       </div>
     </div>
 
     <!-- Filter Tabs + Period + Sort -->
-    <div class="mb-3 flex flex-col gap-3 sm:mb-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-      <PillTabs :model-value="activeFilter" :items="filterItems" @update:model-value="setActiveFilter" />
+    <div class="mb-3 flex flex-col gap-3 @lg:mb-4 @lg:flex-row @lg:flex-wrap @lg:items-center @lg:justify-between">
+      <PillTabs
+        v-if="!isIncome"
+        size="sm"
+        :model-value="activeFilter"
+        :items="filterItems"
+        @update:model-value="router.replace({ query: { ...route.query, type: $event } })"
+      />
       <div class="flex flex-wrap items-center justify-between gap-2">
         <SubscriptionsPeriodSelector v-model="periodFilter" />
         <SubscriptionsSortSelect v-model="sortBy" />
       </div>
     </div>
 
-    <SubscriptionsSummary :active-filter="activeFilter" class="mb-3 sm:mb-6" />
+    <SubscriptionsSummary :transaction-type="transactionType" :active-filter="activeFilter" class="mb-3 sm:mb-6" />
 
     <!-- Loading Skeleton -->
     <div v-if="isPlaceholderData" class="animate-pulse">
@@ -248,18 +267,26 @@ function payPeriod({ subscription }: { subscription: SubscriptionListItem }) {
       <div class="bg-muted mb-4 flex size-16 items-center justify-center rounded-full">
         <RepeatIcon class="text-muted-foreground size-8" />
       </div>
-      <h3 class="mb-1 font-medium">{{ $t('planned.subscriptions.emptyState.title') }}</h3>
+      <h3 class="mb-1 font-medium">
+        {{
+          isIncome ? $t('planned.subscriptions.emptyState.incomeTitle') : $t('planned.subscriptions.emptyState.title')
+        }}
+      </h3>
       <p class="text-muted-foreground max-w-sm text-sm">
-        {{ $t('planned.subscriptions.emptyState.description') }}
+        {{
+          isIncome
+            ? $t('planned.subscriptions.emptyState.incomeDescription')
+            : $t('planned.subscriptions.emptyState.description')
+        }}
       </p>
       <Button class="mt-4" @click="isCreateDialogOpen = true">
         <PlusIcon class="size-4" />
-        {{ $t('planned.subscriptions.addSubscription') }}
+        {{ addLabel }}
       </Button>
     </div>
 
     <!-- Create Dialog -->
-    <QuickAddSubscriptionDialog v-model:open="isCreateDialogOpen" />
+    <QuickAddSubscriptionDialog v-model:open="isCreateDialogOpen" :prefill="{ transactionType }" />
 
     <!-- Delete Confirmation -->
     <ResponsiveAlertDialog

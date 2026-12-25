@@ -46,7 +46,12 @@ const nestedRouteMap: Record<string, { parent: { name: string }; labelKey?: stri
 };
 
 const isOnNestedChildRoute = computed(() => !!nestedRouteMap[route.name as string]);
-const backLinkTarget = computed(() => nestedRouteMap[route.name as string]?.parent ?? { name: ROUTES_NAMES.planned });
+const backLinkTarget = computed(() => {
+  const parent = nestedRouteMap[route.name as string]?.parent ?? { name: ROUTES_NAMES.planned };
+  return parent.name === ROUTES_NAMES.plannedSubscriptions
+    ? { ...parent, query: { tab: route.query.tab, type: route.query.type } }
+    : parent;
+});
 const backLinkLabel = computed(() => {
   const entry = nestedRouteMap[route.name as string];
   if (!entry) return '';

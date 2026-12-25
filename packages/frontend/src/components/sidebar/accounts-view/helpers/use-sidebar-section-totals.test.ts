@@ -6,7 +6,9 @@ import { useSidebarSectionTotals } from './use-sidebar-section-totals';
 
 const mockActiveAccounts = ref<AccountModel[]>([]);
 const mockIsAccountsError = ref(false);
-const mockAccountGroups = ref<{ id: string; accounts: AccountModel[]; childGroups: [] }[]>([]);
+const mockAccountGroups = ref<
+  { id: string; bankDataProviderConnectionId?: string; accounts: AccountModel[]; childGroups: [] }[]
+>([]);
 const mockUserSettings = ref<{
   includeSharedAccountsInSidebarTotal?: boolean;
   sidebarSections?: Partial<SidebarSectionsConfig>;
@@ -72,6 +74,41 @@ describe('useSidebarSectionTotals', () => {
     mockIsAccountsError.value = false;
     mockAccountGroups.value = [];
     mockUserSettings.value = {};
+  });
+
+  it('preserves No group and explicit folders without losing linked accounts from the total', () => {
+    const linked = (id: string, bankDataProviderConnectionId = 'bank') => ({
+      ...makeAccount({ id, accountCategory: ACCOUNT_CATEGORIES.general, refCurrentBalance: 10 }),
+      bankDataProviderConnectionId: bankDataProviderConnectionId as AccountModel['bankDataProviderConnectionId'],
+    });
+    const filed = linked('filed');
+    mockActiveAccounts.value = [filed, linked('checking'), linked('card'), linked('different', 'other')];
+    mockAccountGroups.value = [
+      { id: 'folder', accounts: [filed], childGroups: [] },
+      { id: 'provider', bankDataProviderConnectionId: 'bank', accounts: [], childGroups: [] },
+    ];
+    const { accountGroups, accountsWithoutGroups, bankAccountsTotal } = useSidebarSectionTotals();
+    expect(accountGroups.value.map((group) => group.accounts.map((a) => a.id))).toEqual([['filed'], []]);
+    expect(accountsWithoutGroups.value.map((a) => a.id)).toEqual(['checking', 'card', 'different']);
+    expect(bankAccountsTotal.value.total).toBe(40);
+    expect(mockAccountGroups.value[1]!.accounts).toHaveLength(0);
+  });
+
+  it('keeps a linked account in its saved folder when the folder differs from the provider', () => {
+    const linked = {
+      ...makeAccount({ id: 'linked', accountCategory: ACCOUNT_CATEGORIES.general, refCurrentBalance: 12 }),
+      bankDataProviderConnectionId: 'new' as AccountModel['bankDataProviderConnectionId'],
+    };
+    const manual = makeAccount({ id: 'manual', accountCategory: ACCOUNT_CATEGORIES.general, refCurrentBalance: 3 });
+    mockActiveAccounts.value = [linked, manual];
+    mockAccountGroups.value = [
+      { id: 'newGroup', bankDataProviderConnectionId: 'new', accounts: [], childGroups: [] },
+      { id: 'oldGroup', bankDataProviderConnectionId: 'old', accounts: [linked, manual], childGroups: [] },
+    ];
+    const { accountGroups, bankAccountsTotal } = useSidebarSectionTotals();
+    expect(accountGroups.value.map((group) => group.accounts.map((a) => a.id))).toEqual([[], ['linked', 'manual']]);
+    expect(bankAccountsTotal.value.total).toBe(15);
+    expect(mockAccountGroups.value[1]!.accounts).toHaveLength(2);
   });
 
   it('lists only cash-category accounts in the Bank list', () => {

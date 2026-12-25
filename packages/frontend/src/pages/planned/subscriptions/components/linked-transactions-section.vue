@@ -229,7 +229,11 @@ const getMatchSourceDotClass = ({ source }: { source: string }): string =>
         >
           <div class="@lg/linked:border-border @lg/linked:flex-1 @lg/linked:border-r @lg/linked:px-4 @lg/linked:py-2.5">
             <p class="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
-              {{ $t('planned.subscriptions.linked.totalPaid') }}
+              {{
+                subscription.transactionType === TRANSACTION_TYPES.income
+                  ? $t('planned.subscriptions.linked.totalReceived')
+                  : $t('planned.subscriptions.linked.totalPaid')
+              }}
             </p>
             <p class="text-amount text-xl @lg/linked:text-base">
               <ResponsiveTooltip v-if="totalBreakdownLines.length" :delay-duration="100">

@@ -42,10 +42,17 @@ export const buildQuickAddPayload = ({ form, now }: { form: QuickAddFormState; n
   const name = form.name.trim();
   const amount = form.expectedAmount;
   const hasAmount = amount !== null && amount > 0;
+  // The API requires a kind even for income. Its bill kind permits a variable amount.
+  const type =
+    form.transactionType === TRANSACTION_TYPES.income
+      ? hasAmount
+        ? SUBSCRIPTION_TYPES.subscription
+        : SUBSCRIPTION_TYPES.bill
+      : form.type;
 
   return {
     name,
-    type: form.type,
+    type,
     transactionType: form.transactionType,
     frequency: form.frequency,
     ...(form.frequency === SUBSCRIPTION_FREQUENCIES.custom
@@ -59,9 +66,7 @@ export const buildQuickAddPayload = ({ form, now }: { form: QuickAddFormState; n
     // The API rejects an amount without its currency and a currency without its
     // amount, so the pair is either both present or both absent.
     ...(hasAmount ? { expectedAmount: amount, expectedCurrencyCode: form.expectedCurrencyCode } : {}),
-    ...(form.type === SUBSCRIPTION_TYPES.installment && form.maxOccurrences
-      ? { maxOccurrences: form.maxOccurrences }
-      : {}),
+    ...(type === SUBSCRIPTION_TYPES.installment && form.maxOccurrences ? { maxOccurrences: form.maxOccurrences } : {}),
     ...(form.accountId ? { accountId: form.accountId as QuickAddPayload['accountId'] } : {}),
     // Seeded so a later bank import links to this subscription without extra setup.
     // autoRecord stays off (its default): the API rejects it alongside matching rules.

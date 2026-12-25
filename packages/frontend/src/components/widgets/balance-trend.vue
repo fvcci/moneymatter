@@ -27,7 +27,42 @@
       </EmptyState>
     </template>
     <template v-else>
-      <div v-if="isShort" class="mb-2">
+      <div v-if="projection" class="mb-2 space-y-1.5" data-testid="bt-projection-summary">
+        <div class="grid min-w-0 grid-cols-2 gap-3">
+          <div class="min-w-0">
+            <div class="text-muted-foreground text-xs">{{ periodLabel }}</div>
+            <FitAmount
+              :value="animatedBalance"
+              :target="displayBalance.current"
+              class="block text-xl font-semibold tracking-tight"
+            />
+          </div>
+          <div class="min-w-0 border-l pl-3">
+            <div class="text-muted-foreground text-xs">
+              {{
+                $t('dashboard.widgets.balanceTrend.projection.by', { date: formatLocal(actualDataPeriod.to, 'MMM d') })
+              }}
+            </div>
+            <FitAmount :value="projection.projectedValue" class="block text-xl font-semibold tracking-tight" />
+          </div>
+        </div>
+        <div
+          v-if="spikeBaseline !== null && spikeBaseline !== 0"
+          class="text-muted-foreground flex flex-wrap gap-x-2 text-xs"
+        >
+          <span>{{
+            $t('dashboard.widgets.balanceTrend.projection.since', {
+              date: formatLocal(subDays(actualDataPeriod.from, 1), 'MMM d'),
+            })
+          }}</span>
+          <span :class="balanceDiffColorClass">{{ balancesDiff > 0 ? '+' : '' }}{{ balancesDiff }}%</span>
+          <span>→</span>
+          <span :class="projectedDiff > 0 ? 'text-success-text' : projectedDiff < 0 ? 'text-app-expense-color' : ''">
+            {{ projectedDiff > 0 ? '+' : '' }}{{ projectedDiff }}%
+          </span>
+        </div>
+      </div>
+      <div v-else-if="isShort" class="mb-2">
         <div class="text-2xl font-bold tracking-tight">
           {{ formatBaseCurrency(animatedBalance) }}
         </div>
@@ -84,23 +119,15 @@
         </div>
       </div>
 
-      <!-- Projected balance from pending plans; the headline above stays real-money only. -->
-      <i18n-t
-        v-if="projection && !isShort"
-        keypath="dashboard.widgets.balanceTrend.projection.summary"
-        tag="div"
-        data-testid="bt-projection-summary"
-        class="max-xs:px-2 text-muted-foreground -mt-2 mb-3 text-xs"
-      >
-        <template #amount>
-          <span class="text-foreground text-sm font-semibold">{{ formatBaseCurrency(projection.projectedValue) }}</span>
-        </template>
-        <template #date>{{ projectionThroughDate }}</template>
-      </i18n-t>
+      <BudgetClosingBalance
+        v-if="isProjectionEligible && isPeriodEndCurrentOrFuture"
+        :period="actualDataPeriod"
+        class="mb-2"
+      />
       <p
-        v-if="isProjectionIncomplete && !isShort"
+        v-if="isProjectionIncomplete"
         data-testid="bt-projection-incomplete"
-        class="max-xs:px-2 text-muted-foreground -mt-2 mb-3 text-xs"
+        class="max-xs:px-2 text-muted-foreground mb-2 text-xs"
       >
         {{ $t('dashboard.widgets.balanceTrend.projection.incomplete') }}
       </p>
@@ -109,7 +136,7 @@
         <div
           :key="chartKey"
           ref="containerRef"
-          :class="cn('max-xs:px-2 relative w-full flex-1', isShort ? 'min-h-0' : 'min-h-44')"
+          :class="cn('max-xs:px-2 relative w-full flex-1', isShort || projection ? 'min-h-0' : 'min-h-44')"
         >
           <svg ref="svgRef" class="h-full w-full"></svg>
 
@@ -248,7 +275,9 @@ import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { cn } from '@/lib/utils';
 
-import { selectProjectedTotalAccounts, usePlannedDateLabel } from '@/composable/use-projected-balance';
+import BudgetClosingBalance from './components/budget-closing-balance.vue';
+import { useDateLocale } from '@/composable/use-date-locale';
+import { selectProjectedTotalAccounts } from '@/composable/use-projected-balance';
 
 import { formatBalanceDelta, formatBalanceDeltaPercent, shouldDisplayBalanceDelta } from './balance-trend-delta';
 import {
@@ -624,7 +653,7 @@ const periodLabel = computed(() => {
   const now = new Date();
 
   // Current month - show "Today"
-  if (isSameMonth(now, to) && isSameMonth(from, to)) {
+  if (from <= now && endOfDay(to) >= now) {
     return t('dashboard.widgets.balanceTrend.today');
   }
 
@@ -790,8 +819,11 @@ const projection = computed<BalanceProjection | null>(() => {
   });
 });
 
-const { formatPlannedDate } = usePlannedDateLabel();
-const projectionThroughDate = computed(() => formatPlannedDate({ time: projection.value?.latestPlanTime ?? null }));
+const { format: formatLocal } = useDateLocale();
+const projectedDiff = computed(() => {
+  if (!projection.value || !spikeBaseline.value) return 0;
+  return Number(calculatePercentageDifference(projection.value.projectedValue, spikeBaseline.value).toFixed(2));
+});
 
 // End date the chart x-axis should reach. Trimmed to today when fitToLatestData is on —
 // unless a projection is drawn, whose dashed tail through the period end is itself the
@@ -1414,7 +1446,7 @@ const { displayValue: animatedBalance } = useAnimatedNumber({
 });
 
 const balancesDiff = computed<number>(() => {
-  if (!displayBalance.value.current || !displayBalance.value.previous) return 0;
+  if (!displayBalance.value.previous) return 0;
 
   const percentage = Number(
     calculatePercentageDifference(displayBalance.value.current, displayBalance.value.previous),
@@ -1438,7 +1470,7 @@ const balanceDiffPillClass = computed(() => ({
 // way as balancesDiff so the amount and the percentage always agree on whether
 // a comparison is available.
 const balancesDiffAbsolute = computed<number>(() => {
-  if (!displayBalance.value.current || !displayBalance.value.previous) return 0;
+  if (!displayBalance.value.previous) return 0;
   return displayBalance.value.current - displayBalance.value.previous;
 });
 

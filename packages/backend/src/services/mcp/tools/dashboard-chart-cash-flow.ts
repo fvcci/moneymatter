@@ -1,14 +1,13 @@
 import {
   type CashFlowTotals,
-  computeProjectedNet,
+  computeProjectedTotals,
+  computeRecordedComparison,
   computeSavingsRate,
   computeTrendBuckets,
-  computeTrendPeriods,
   computeUpcoming,
-  roundAmount,
+  getCashFlowRanges,
   sliceCashFlowTotals,
 } from '@bt/shared/dashboard/cash-flow';
-import { getPrevPeriod, isFullMonthPeriod, isMonthAligned } from '@bt/shared/dashboard/pay-period';
 import type { RecordId } from '@bt/shared/types';
 import { getCashFlowReport } from '@services/stats/reports/cash-flow.report';
 import { format, parseISO } from 'date-fns';
@@ -35,56 +34,63 @@ export async function getCashFlowChart({
   includeRecurring: boolean;
 }) {
   const period = { from: parseISO(from), to: parseISO(to) };
-  const previous = getPrevPeriod({ period, payday });
-  const windows = computeTrendPeriods({ ...period, payday });
-  const aligned = isMonthAligned({ period, payday });
+  const ranges = getCashFlowRanges({ period, payday, today: parseISO(today) });
+  const { windows, aligned, previous, trailing } = ranges;
+  const dates = ({ from, to }: typeof period) => ({ from: format(from, 'yyyy-MM-dd'), to: format(to, 'yyyy-MM-dd') });
   const query = { userId, timezone, granularity: 'monthly' as const, excludedCategoryIds, excludePlanned: true };
   const canProject = to >= today;
-  // As in the widget, monthly buckets feed the bars. Custom ranges need separate headline totals.
-  const [history, exact, previousExact, scheduled] = await Promise.all([
+  const [history, exact, previousExact, scheduled, trailingExact] = await Promise.all([
     getCashFlowReport({
       ...query,
       from: format(windows[0].from, 'yyyy-MM-dd'),
       to,
-      alignToPayday: isFullMonthPeriod({ period, payday }),
+      granularity: ranges.granularity,
+      alignToPayday: ranges.alignToPayday,
     }),
     aligned ? null : getCashFlowReport({ ...query, from, to }),
-    aligned
-      ? null
-      : getCashFlowReport({
-          ...query,
-          from: format(previous.from, 'yyyy-MM-dd'),
-          to: format(previous.to, 'yyyy-MM-dd'),
-        }),
+    aligned ? null : getCashFlowReport({ ...query, ...dates(previous) }),
     canProject && (includePlanned || includeRecurring)
       ? getCashFlowReport({ ...query, from, to, excludePlanned: !includePlanned, includeRecurring })
       : null,
+    ranges.needsTrailingQuery ? getCashFlowReport({ ...query, ...dates(trailing) }) : null,
   ]);
-  const totals = (range: typeof period): CashFlowTotals => {
-    const sliced = sliceCashFlowTotals({ ...range, periods: history.periods });
-    return {
-      income: roundAmount({ amount: sliced.income }),
-      expenses: roundAmount({ amount: sliced.expenses }),
-      netFlow: roundAmount({ amount: sliced.netFlow }),
-      savingsRate: sliced.savingsRate,
-    };
-  };
-  const posted = exact?.totals ?? totals(period);
+  const { periods } = history;
+  const posted = exact?.totals ?? sliceCashFlowTotals({ periods, ...period });
+  const previousNetFlow = previousExact?.totals.netFlow ?? sliceCashFlowTotals({ periods, ...previous }).netFlow;
+  const comparison = computeRecordedComparison({ ranges, periods, posted, previousNetFlow });
   const upcoming = computeUpcoming({ posted, withScheduled: scheduled?.totals ?? posted });
-  return {
-    posted,
-    previousNetFlow: previousExact?.totals.netFlow ?? totals(previous).netFlow,
-    // For a custom date range the widget bars use monthly buckets, unlike the previous headline.
-    trendBasis: aligned ? 'whole-periods' : 'past-bars-by-monthly-bucket-start',
-    trend: computeTrendBuckets({ windows, periods: history.periods, posted }).map((bucket) => ({
-      from: format(bucket.from, 'yyyy-MM-dd'),
-      to: format(bucket.to, 'yyyy-MM-dd'),
-      income: roundAmount({ amount: bucket.income }),
-      netFlow: roundAmount({ amount: bucket.netFlow }),
+  const projected = computeProjectedTotals({ posted, upcoming });
+  const trend = (totals: CashFlowTotals) =>
+    computeTrendBuckets({ windows, periods, posted: totals }).map((bucket) => ({
+      ...dates(bucket),
+      income: bucket.income,
+      netFlow: bucket.netFlow,
       savingsRate: computeSavingsRate(bucket),
-    })),
+    }));
+
+  return {
+    posted: { ...posted, savingsRate: computeSavingsRate(posted) },
+    previousNetFlow: comparison.previous.netFlow,
+    comparison: {
+      current: { ...dates(comparison.current), netFlow: comparison.current.netFlow },
+      previous: { ...dates(comparison.previous), netFlow: comparison.previous.netFlow },
+    },
+    trailingSavingsPeriod: dates(trailing),
+    trailingSavingsRate: computeSavingsRate(trailingExact?.totals ?? sliceCashFlowTotals({ periods, ...trailing })),
+    trendBasis: aligned ? 'whole-periods' : 'past-bars-by-monthly-bucket-start',
+    trend: trend(posted),
     projection: canProject
-      ? { upcoming, projectedNet: computeProjectedNet({ postedNet: posted.netFlow, upcoming, whatIfPay: 0 }) }
+      ? {
+          upcoming,
+          totals: { ...projected, savingsRate: computeSavingsRate(projected) },
+          projectedNet: projected.netFlow,
+          previousNetFlow,
+          comparison: {
+            current: { from, to, netFlow: projected.netFlow },
+            previous: { ...dates(previous), netFlow: previousNetFlow },
+          },
+          trend: trend(projected),
+        }
       : null,
   };
 }

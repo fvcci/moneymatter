@@ -138,6 +138,7 @@ function handleMarkPaid(sub: SubscriptionListItem) {
   markPaidDialogRef.value?.triggerPay({
     subscription: {
       id: sub.id,
+      transactionType: sub.transactionType,
       name: sub.name,
       expectedAmount: sub.expectedAmount ?? null,
       expectedCurrencyCode: sub.expectedCurrencyCode ?? null,
@@ -227,7 +228,11 @@ function confirmDeletePlan() {
         </div>
 
         <Button variant="outline" size="sm" class="shrink-0" @click="handleMarkPaid(sub)">
-          {{ $t('records.upcomingSection.payAction') }}
+          {{
+            sub.transactionType === TRANSACTION_TYPES.income
+              ? $t('dialogs.subscriptionMarkPaid.confirmReceived')
+              : $t('records.upcomingSection.payAction')
+          }}
         </Button>
       </div>
 

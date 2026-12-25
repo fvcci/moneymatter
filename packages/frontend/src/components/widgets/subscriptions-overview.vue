@@ -34,6 +34,7 @@ import {
   getTransactionTypeStyles,
   isSubscriptionTypeFilter,
 } from '@/pages/planned/subscriptions/utils';
+import { TRANSACTION_TYPES } from '@bt/shared/types';
 import { useQuery } from '@tanstack/vue-query';
 import { useElementVisibility, useNow, useScroll } from '@vueuse/core';
 import { parseISO } from 'date-fns';
@@ -146,8 +147,11 @@ const { displayValue: animatedMonthlyIncome } = useAnimatedNumber({
   value: computed(() => summary.value?.expectedMonthlyIncome ?? 0),
 });
 
+const isIncomeOnly = computed(
+  () => summary.value?.activeCount.expense === 0 && (summary.value?.activeCount.income ?? 0) > 0,
+);
 const headlineDisplay = computed(() =>
-  summary.value && summary.value.activeCount.expense === 0
+  isIncomeOnly.value
     ? maskAmountText({ text: `+${formatBaseCurrency(animatedMonthlyIncome.value)}` })
     : formatBaseCurrency(animatedMonthlyCost.value),
 );
@@ -264,7 +268,10 @@ function payPeriod({ subscription }: { subscription: SubscriptionListItem }) {
                 class: 'text-muted-foreground',
               })
             "
-            :to="{ name: ROUTES_NAMES.plannedSubscriptions }"
+            :to="{
+              name: ROUTES_NAMES.plannedSubscriptions,
+              query: isIncomeOnly ? { tab: TRANSACTION_TYPES.income } : undefined,
+            }"
             :aria-label="$t('common.actions.viewAll')"
           >
             <ArrowUpRightIcon class="size-4" />
@@ -383,6 +390,7 @@ function payPeriod({ subscription }: { subscription: SubscriptionListItem }) {
               :to="{
                 name: ROUTES_NAMES.plannedSubscriptionDetails,
                 params: { id: sub.id },
+                query: sub.transactionType === TRANSACTION_TYPES.income ? { tab: TRANSACTION_TYPES.income } : undefined,
               }"
               class="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium after:absolute after:inset-0"
             >
@@ -410,7 +418,11 @@ function payPeriod({ subscription }: { subscription: SubscriptionListItem }) {
               variant="soft-success"
               size="icon-sm"
               class="relative z-10 size-6 shrink-0"
-              :aria-label="$t('widgets.subscriptionsOverview.payAction')"
+              :aria-label="
+                sub.transactionType === TRANSACTION_TYPES.income
+                  ? $t('dialogs.subscriptionMarkPaid.confirmReceived')
+                  : $t('widgets.subscriptionsOverview.payAction')
+              "
               :disabled="isMarkingPaid"
               @click="payPeriod({ subscription: sub })"
             >

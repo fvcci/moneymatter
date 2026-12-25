@@ -141,6 +141,49 @@ describe('get_dashboard_chart', () => {
     await expect(read({ chart: 'spending-pace', instanceId: 'legacy private text' })).rejects.toThrow();
   });
 
+  it('compares matching payday offsets while the projection uses both whole months', async () => {
+    jest.setSystemTime(new Date('2026-03-10T12:00:00Z'));
+    settings({ payday: 15 });
+    cash
+      .mockResolvedValueOnce({
+        periods: [
+          { ...day('2026-01-15', 0), income: 200, netFlow: 200 },
+          day('2026-02-07', 20),
+          day('2026-02-08', 80),
+          { ...day('2026-03-10', 0), income: 100, netFlow: 100 },
+        ],
+        totals,
+      })
+      .mockResolvedValueOnce({ periods: [], totals: { income: 150, expenses: 30, netFlow: 120, savingsRate: 80 } });
+    const result = await read({ chart: 'cash-flow' });
+    expect(result).toMatchObject({
+      comparison: {
+        current: { from: '2026-02-15', to: '2026-03-10', netFlow: 100 },
+        previous: { from: '2026-01-15', to: '2026-02-07', netFlow: 180 },
+      },
+      previousNetFlow: 180,
+      trailingSavingsRate: 50,
+      projection: {
+        previousNetFlow: 100,
+        totals: { income: 150, expenses: 30, netFlow: 120, savingsRate: 80 },
+        projectedNet: 120,
+      },
+    });
+    expect(cash).toHaveBeenNthCalledWith(1, expect.objectContaining({ granularity: 'daily', excludePlanned: true }));
+  });
+
+  it('reports missing savings rates for a month with spending and no income', async () => {
+    cash.mockResolvedValue({
+      periods: [day('2026-04-01', 10), day('2026-05-01', 10)],
+      totals: { income: 0, expenses: 10, netFlow: -10, savingsRate: 0 },
+    });
+    expect(await read({ chart: 'cash-flow' })).toMatchObject({
+      posted: { savingsRate: null },
+      trailingSavingsRate: null,
+      projection: { totals: { savingsRate: null } },
+    });
+  });
+
   it('uses the saved pay period for the six posted bars and separates upcoming income and bills', async () => {
     settings({
       payday: 15,
@@ -200,7 +243,11 @@ describe('get_dashboard_chart', () => {
     cash.mockResolvedValue({ periods: [], totals });
     const result = await read({ chart: 'cash-flow', from: '2026-05-04', to: '2026-05-06' });
     expect(result).toMatchObject({ instanceId: null, posted: totals, previousNetFlow: 80, projection: null });
-    expect(cash).toHaveBeenCalledTimes(3);
+    expect(cash).toHaveBeenCalledTimes(4);
+    expect(cash).toHaveBeenNthCalledWith(
+      4,
+      expect.objectContaining({ from: '2026-02-01', to: '2026-04-30', excludePlanned: true }),
+    );
     expect(cash).toHaveBeenNthCalledWith(
       3,
       expect.objectContaining({

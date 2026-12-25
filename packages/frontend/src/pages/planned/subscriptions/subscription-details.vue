@@ -35,6 +35,7 @@ import {
   SUBSCRIPTION_PERIOD_STATUSES,
   SUBSCRIPTION_TYPES,
   type SubscriptionPeriodModel,
+  TRANSACTION_TYPES,
   type TransactionModel,
 } from '@bt/shared/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -107,6 +108,11 @@ const {
   retry: false,
 });
 
+const isIncome = computed(() => subscription.value?.transactionType === TRANSACTION_TYPES.income);
+const listRoute = computed(() => ({
+  name: ROUTES_NAMES.plannedSubscriptions,
+  query: { tab: isIncome.value ? TRANSACTION_TYPES.income : route.query.tab, type: route.query.type },
+}));
 const isNotFound = computed(() => isError.value && isNotFoundError(error.value));
 
 watch(
@@ -114,7 +120,7 @@ watch(
   (errored) => {
     if (!errored || isNotFound.value) return;
     addErrorNotification(t('errors.api.unexpectedError'));
-    router.replace({ name: ROUTES_NAMES.plannedSubscriptions });
+    router.replace(listRoute.value);
   },
   { immediate: true },
 );
@@ -152,7 +158,7 @@ const handleDelete = async () => {
   try {
     await deleteSubscription({ id: subscriptionId.value });
     addSuccessNotification(t('planned.subscriptions.deleteSuccess'));
-    await router.push({ name: ROUTES_NAMES.plannedSubscriptions });
+    await router.push(listRoute.value);
     invalidateSubscriptionQueries();
   } catch {
     addErrorNotification(t('planned.subscriptions.deleteError'));
@@ -351,7 +357,9 @@ function getStatusBadge({ status }: { status: string }): { label: string; class:
   switch (status) {
     case SUBSCRIPTION_PERIOD_STATUSES.paid:
       return {
-        label: t('planned.subscriptions.periods.status.paid'),
+        label: isIncome.value
+          ? t('planned.subscriptions.periods.status.received')
+          : t('planned.subscriptions.periods.status.paid'),
         class: 'bg-success-text/20 text-success-text',
       };
     case SUBSCRIPTION_PERIOD_STATUSES.overdue:
@@ -501,7 +509,7 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
     :title="t('planned.subscriptions.notFound')"
     :description="t('planned.subscriptions.notFoundDescription')"
     :link-label="t('planned.subscriptions.backToList')"
-    :link-to="{ name: ROUTES_NAMES.plannedSubscriptions }"
+    :link-to="listRoute"
   />
 
   <!-- Loading -->
@@ -519,7 +527,7 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
         <div class="flex items-center gap-3">
           <BrandLogo v-bind="toEntityLogoDisplayProps(subscription)" :name="subscription.name" class="size-10" />
           <h1 class="text-2xl font-semibold tracking-tight">{{ subscription.name }}</h1>
-          <SubscriptionTypeBadge :type="subscription.type" size="md" />
+          <SubscriptionTypeBadge v-if="!isIncome" :type="subscription.type" size="md" />
           <span
             v-if="isCompleted"
             class="bg-success-text/10 text-success-text inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
@@ -620,7 +628,13 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
             </div>
             <div class="flex items-baseline justify-between gap-3">
               <dt class="text-muted-foreground">{{ $t('planned.subscriptions.form.typeLabel') }}</dt>
-              <dd class="text-right font-medium">{{ $t(KIND_LABEL_KEYS[subscription.type]) }}</dd>
+              <dd class="text-right font-medium">
+                {{
+                  isIncome
+                    ? $t('planned.subscriptions.form.transactionTypeIncome')
+                    : $t(KIND_LABEL_KEYS[subscription.type])
+                }}
+              </dd>
             </div>
             <div class="flex items-center justify-between gap-3">
               <dt class="text-muted-foreground">{{ $t('planned.subscriptions.form.currencyLabel') }}</dt>
@@ -810,17 +824,22 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-muted-foreground text-xs font-medium uppercase">
           {{
-            isInstallment
+            !isIncome && isInstallment
               ? $t('planned.subscriptions.progress.title')
               : $t('planned.subscriptions.progress.titleGeneric')
           }}
         </p>
         <p class="text-sm font-medium">
           {{
-            $t('planned.subscriptions.progress.paidOfTotal', {
-              paid: installmentProgress.paid,
-              total: installmentProgress.total,
-            })
+            $t(
+              isIncome
+                ? 'planned.subscriptions.progress.receivedOfTotal'
+                : 'planned.subscriptions.progress.paidOfTotal',
+              {
+                paid: installmentProgress.paid,
+                total: installmentProgress.total,
+              },
+            )
           }}
         </p>
       </div>
@@ -847,7 +866,7 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p class="text-muted-foreground text-xs font-medium uppercase">
-            {{ $t('planned.subscriptions.periods.nextDue') }}
+            {{ isIncome ? $t('planned.subscriptions.nextExpected') : $t('planned.subscriptions.periods.nextDue') }}
           </p>
           <p class="mt-0.5 text-sm font-medium">
             {{ format(parseISO(upcomingPeriod.dueDate), 'MMM d, yyyy') }}
@@ -905,7 +924,11 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
             @click="payPeriod({ periodId: upcomingPeriod.id })"
           >
             <CheckIcon class="size-4" />
-            {{ $t('planned.subscriptions.periods.actions.markPaid') }}
+            {{
+              isIncome
+                ? $t('dialogs.subscriptionMarkPaid.confirmReceived')
+                : $t('planned.subscriptions.periods.actions.markPaid')
+            }}
           </Button>
         </div>
       </div>
@@ -953,7 +976,12 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
                     }}
                   </p>
                   <p v-if="period.paidAt" class="text-muted-foreground text-xs">
-                    {{ $t('planned.subscriptions.periods.paidAt', { date: format(new Date(period.paidAt), 'PP') }) }}
+                    {{
+                      $t(
+                        isIncome ? 'planned.subscriptions.periods.receivedAt' : 'planned.subscriptions.periods.paidAt',
+                        { date: format(new Date(period.paidAt), 'PP') },
+                      )
+                    }}
                   </p>
                   <p
                     v-if="period.transactionId && period.transactionInTrash"
@@ -983,7 +1011,11 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
               <div class="flex items-center gap-1">
                 <DesktopOnlyTooltip
                   v-if="isStatusActionable({ status: period.status })"
-                  :content="$t('planned.subscriptions.periods.tooltips.markAsPaid')"
+                  :content="
+                    isIncome
+                      ? $t('dialogs.subscriptionMarkPaid.confirmReceived')
+                      : $t('planned.subscriptions.periods.tooltips.markAsPaid')
+                  "
                 >
                   <Button
                     variant="soft-success"

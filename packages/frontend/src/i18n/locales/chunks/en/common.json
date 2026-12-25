@@ -66,7 +66,7 @@
       "description": "We took it from this device. Analytics, bank sync and new transactions use it to pick the right day. You can change it in Settings → General."
     },
     "notifications": {
-      "subscriptionCurrencyNotConnected": "Subscriptions summary can't convert {currencies} to your base currency. Connect the currency in Settings → Currencies.",
+      "subscriptionCurrencyNotConnected": "Recurring transactions summary can't convert {currencies} to your base currency. Connect the currency in Settings → Currencies.",
       "backgroundJobFailed": "A background job failed while you were away: {error}",
       "inviteLinkCopied": "Invite link copied to clipboard"
     },
@@ -631,8 +631,8 @@
       "description": "Accounts, transactions, categories, tags, payees and reports"
     },
     "subscriptions": {
-      "label": "Recurring payments",
-      "description": "Recurring payments, their periods and planned transactions"
+      "label": "Recurring transactions",
+      "description": "Recurring transactions, their periods and planned transactions"
     },
     "budgetPlans": {
       "label": "Budget plans",

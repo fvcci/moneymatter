@@ -1,4 +1,5 @@
 import { DEFAULT_BANK_SYNC_HOURS_UTC, DEFAULT_DASHBOARD_LAYOUT, assignDashboardWidgetIds } from '@bt/shared/types';
+import { recordId } from '@common/lib/zod/custom-types';
 import { ZodSettingsPatchSchema } from '@models/user-settings.model';
 import type { RedactedSettingsSchema } from '@services/user-settings/redact-key-material';
 import { z } from 'zod';
@@ -115,6 +116,15 @@ export function preferencesForMcp({ settings: stored }: { settings: RedactedSett
             }
             const parsed = schema.safeParse(value);
             if (parsed.success) visible[key] = parsed.data;
+          }
+          // Category filters are readable even though this tool cannot change them.
+          if (
+            ['spending-pace', 'cash-flow', 'spending-categories', 'latest-records'].includes(widgetId) &&
+            Array.isArray(config?.excludedCategoryIds)
+          ) {
+            visible.excludedCategoryIds = config.excludedCategoryIds.flatMap(
+              (id) => recordId().safeParse(id).data ?? [],
+            );
           }
           const configurable = z.toJSONSchema(widgetSchemas[widgetId]!).properties;
           return [{ widgetId, instanceId: id, config: visible, configurable }];

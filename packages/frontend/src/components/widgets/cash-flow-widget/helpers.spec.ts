@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSavingsRateLine,
   computeProjectedNet,
+  computeProjectedTotals,
+  getCashFlowRanges,
   computeRemainingWhatIfPay,
   computeTrendPeriods,
   computeUpcoming,
@@ -38,6 +40,51 @@ const PERIODS: CashFlowPeriodData[] = [
   period({ start: '2026-06-01', income: 2000, expenses: 800 }),
   period({ start: '2026-07-01', income: 1500, expenses: 600 }),
 ];
+
+describe('getCashFlowRanges', () => {
+  const ranges = ({ from, to, today, payday = 1 }: { from: string; to: string; today: string; payday?: number }) =>
+    getCashFlowRanges({ period: { from: parseISO(from), to: endOfDay(parseISO(to)) }, today: parseISO(today), payday });
+
+  it('compares equal calendar days across a payday and daylight saving change', () => {
+    const { comparison, trailing } = ranges({ from: '2026-02-15', to: '2026-03-14', today: '2026-03-10', payday: 15 });
+    expect([ymd(comparison.current.to), ymd(comparison.previous.to)]).toEqual(['2026-03-10', '2026-02-07']);
+    expect([ymd(trailing.from), ymd(trailing.to)]).toEqual(['2025-11-15', '2026-02-14']);
+  });
+
+  it('caps both sides to the days shared with February even with a different configured payday', () => {
+    const { comparison } = ranges({ from: '2026-03-01', to: '2026-03-31', today: '2026-03-30', payday: 15 });
+    expect([ymd(comparison.current.to), ymd(comparison.previous.to)]).toEqual(['2026-03-28', '2026-02-28']);
+  });
+
+  it('includes a finished selected month in savings and compares full months', () => {
+    const { comparison, trailing } = ranges({ from: '2026-02-01', to: '2026-02-28', today: '2026-03-01' });
+    expect(ymd(comparison.previous.to)).toBe('2026-01-31');
+    expect([ymd(trailing.from), ymd(trailing.to)]).toEqual(['2025-12-01', '2026-02-28']);
+  });
+
+  it('uses the last completed months for distant future selections without expanding trend history', () => {
+    const { comparison, trailing, needsTrailingQuery } = ranges({
+      from: '2027-02-01',
+      to: '2027-02-28',
+      today: '2026-03-01',
+    });
+    expect(ymd(comparison.previous.to)).toBe('2027-01-31');
+    expect([ymd(trailing.from), ymd(trailing.to)]).toEqual(['2025-12-01', '2026-02-28']);
+    expect(needsTrailingQuery).toBe(true);
+  });
+});
+
+describe('computeProjectedTotals', () => {
+  it('includes scheduled income and expenses and only extra pay in the same savings rate', () => {
+    expect(
+      computeProjectedTotals({
+        posted: { income: 100, expenses: 150, netFlow: -50, savingsRate: -50 },
+        upcoming: { income: 250, expenses: 50 },
+        whatIfPay: 50,
+      }),
+    ).toEqual({ income: 400, expenses: 200, netFlow: 200, savingsRate: 50 });
+  });
+});
 
 describe('computeTrendPeriods', () => {
   it('returns 5 past months + the current month for a full month', () => {

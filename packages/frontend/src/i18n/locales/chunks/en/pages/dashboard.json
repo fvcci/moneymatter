@@ -27,12 +27,13 @@
     },
     "widgets": {
       "common": {
+        "budgetClosingBalance": "Cash left if you spend the budget",
         "includePlanned": "Include planned transactions",
         "includePlannedTooltip": "Count pending planned transactions in this widget's numbers.",
         "includePlannedSaveError": "Couldn't save the planned transactions setting. Please try again.",
-        "includeRecurring": "Include recurring payments",
-        "includeRecurringTooltip": "Count upcoming recurring payments, from today to the end of the period, in this widget's numbers.",
-        "includeRecurringSaveError": "Couldn't save the recurring payments setting. Please try again.",
+        "includeRecurring": "Include recurring transactions",
+        "includeRecurringTooltip": "Count upcoming recurring transactions, from today to the end of the period, in this widget's numbers.",
+        "includeRecurringSaveError": "Couldn't save the recurring transactions setting. Please try again.",
         "scheduledForcedHint": "Global setting is applied"
       },
       "estimatedPrices": "Some holdings have no market price for some of these days, so those days count them at what you paid.",
@@ -105,7 +106,8 @@
           "excluding": "Excluding {items}"
         },
         "projection": {
-          "summary": "{amount} projected by {date}",
+          "by": "Projected by {date}",
+          "since": "Change since {date}",
           "incomplete": "Some scheduled payments couldn't be loaded, so the projection may be incomplete.",
           "tooltipTotal": "Projected",
           "unnamedPayment": "Planned transaction"
@@ -133,7 +135,7 @@
       "subscriptions": {
         "titleSubscriptions": "Subscriptions",
         "titleBills": "Bills",
-        "titleAll": "Recurring payments",
+        "titleAll": "Recurring transactions",
         "titleInstallments": "Installments",
         "configTypeAll": "All",
         "configTypeSubscriptions": "Subscriptions",
@@ -147,7 +149,7 @@
           "title": "Settings",
           "show": "Show",
           "incomeWindow": "Income window",
-          "incomeWindowTooltip": "We average your incoming transactions over this period to compute the % of income spent on recurring payments.",
+          "incomeWindowTooltip": "We average your incoming transactions over this period to compute the % of income spent on recurring transactions.",
           "lookbackOption": {
             "1": "Last month",
             "3": "Last 3 months",
@@ -173,6 +175,10 @@
         "title": "Cash flow",
         "description": "Shows your net savings: income minus expenses for the selected period, with a trend of previous periods",
         "vsPrevious": "vs previous",
+        "range": "{from} to {to}",
+        "compareRanges": "{current} vs {previous}",
+        "trailingSavingsRate": "Saved over the last 3 full months",
+        "projectionDetails": "View projection details",
         "notAvailable": "N/A",
         "income": "Income",
         "expenses": "Expenses",
@@ -183,7 +189,7 @@
         "savingsRate": "Savings rate",
         "noIncome": "no income",
         "plannedTooltip": "Count pending planned transactions in the projected net. The recorded net doesn't change.",
-        "recurringTooltip": "Count upcoming recurring payments, from today to the end of the period, in the projected net. The recorded net doesn't change.",
+        "recurringTooltip": "Count upcoming recurring transactions, from today to the end of the period, in the projected net. The recorded net doesn't change.",
         "posted": "Recorded",
         "postedNet": "Recorded net",
         "projected": "Projected",
@@ -192,7 +198,7 @@
         "upcomingSummary": "Upcoming: {income} in, {bills} out",
         "noUpcomingIncome": "No upcoming income included",
         "includesWhatIf": "Includes {amount} extra expected income",
-        "recurringOff": "Recurring payments are off and not counted.",
+        "recurringOff": "Recurring transactions are off and not counted.",
         "recurringInclude": "Include",
         "projectionError": "Couldn't load the projection.",
         "projectionRetry": "Try again",
@@ -205,7 +211,7 @@
         "estimateUse": "Use {amount}",
         "estimateSource": "Income recorded from {from} to {to}",
         "setUpIncome": "Set up recurring income",
-        "setUpIncomeHint": "Add your pay as a recurring payment so the projection can include it."
+        "setUpIncomeHint": "Add your pay as a recurring transaction so the projection can include it."
       },
       "netWorth": {
         "title": "Net worth",
@@ -460,7 +466,7 @@
         },
         "subscriptions": {
           "name": "Subscriptions & bills",
-          "description": "Overview of recurring payments"
+          "description": "Overview of recurring transactions"
         },
         "cashFlow": {
           "name": "Cash flow",
@@ -557,7 +563,7 @@
         "goingOut": "{amount} going out",
         "today": "Today"
       },
-      "loadFailed": "Couldn't load recurring payments"
+      "loadFailed": "Couldn't load recurring transactions"
     },
     "latestRecords": {
       "settings": {
@@ -568,7 +574,7 @@
         "balanceAdjustmentsTitle": "Balance adjustments",
         "excludeBalanceAdjustmentsDescription": "Hide balance adjustment transactions",
         "includePlannedTooltip": "Show planned transactions dated today or earlier in the list.",
-        "includeRecurringTooltip": "Show overdue recurring payments and those due in the next 3 days at the top of the list.",
+        "includeRecurringTooltip": "Show overdue recurring transactions and those due in the next 3 days at the top of the list.",
         "nothingExcluded": "Nothing excluded",
         "tagsStyleTitle": "Tags",
         "tagsStyleNames": "Names",

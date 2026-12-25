@@ -267,7 +267,7 @@
         "manual": "Manual",
         "ai": "AI",
         "user_rule": "User rule",
-        "subscription_rule": "Subscription rule",
+        "subscription_rule": "Recurring transaction rule",
         "payee_rule": "Payee rule"
       },
       "viewToggle": {
@@ -364,8 +364,8 @@
           "refund": "Refund link with \"{name}\"",
           "tracker": "Tracker \"{name}\"",
           "group": "Group \"{name}\"",
-          "subscription": "Subscription \"{name}\"",
-          "subscriptionPeriod": "Subscription payment due {name}",
+          "subscription": "Recurring transaction \"{name}\"",
+          "subscriptionPeriod": "Recurring transaction due {name}",
           "unnamed": "Untitled"
         }
       }

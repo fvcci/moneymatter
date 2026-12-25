@@ -4,14 +4,11 @@
       "backToList": "Back to trackers"
     },
     "subscriptions": {
-      "notFound": "Recurring payment not found",
-      "notFoundDescription": "We couldn't find this recurring payment. It may have been deleted or you might not have access to it.",
-      "title": "Recurring payments",
-      "description": "Track recurring payments, bills, and income",
-      "addSubscription": "Add recurring payment",
-      "addSubscriptionShort": "Add",
-      "backToList": "Back to recurring payments",
-      "createTitle": "Create recurring payment",
+      "notFound": "Recurring transaction not found",
+      "notFoundDescription": "This recurring transaction may have been deleted or you may not have access to it.",
+      "title": "Recurring transactions",
+      "backToList": "Back to recurring transactions",
+      "createTitle": "Create recurring transaction",
       "typeSubscription": "Subscription",
       "typeBill": "Bill",
       "typeInstallment": "Installment",
@@ -31,7 +28,7 @@
       "unlinkTransaction": "Unlink transaction",
       "suggestMatches": "Suggest matches",
       "suggestMatchesTitle": "Suggested matches",
-      "suggestMatchesDescription": "Transactions that match your subscription rules",
+      "suggestMatchesDescription": "Transactions that match your rules",
       "noSuggestedMatches": "No matching transactions found",
       "linkSelected": "Link {count} selected",
       "addMatchingRules": "Add matching rules",
@@ -48,13 +45,16 @@
         "legendManual": "Linked manually",
         "chartLabel": "Payment amounts over time",
         "gapTooltip": "No payments · {range}",
-        "convertedTooltip": "Converted at each payment's exchange rate"
+        "convertedTooltip": "Converted at each payment's exchange rate",
+        "totalReceived": "Total received"
       },
       "quickAdd": {
         "currencyPlaceholder": "Select currency",
         "nextPaymentLabel": "Next payment",
         "nextPaymentHint": "Optional. Set a date to track due payments and get reminders.",
-        "refineHint": "You can add an account, category, tags, reminders and automation right after creating."
+        "refineHint": "You can add an account, category, tags, reminders and automation right after creating.",
+        "nextIncomeLabel": "Next expected deposit",
+        "nextIncomeHint": "Set a date to track expected income and get reminders."
       },
       "frequency": {
         "weekly": "Weekly",
@@ -95,7 +95,7 @@
         "transactionTypeIncome": "Income",
         "transactionTypeExpenseDesc": "Recurring cash outflow",
         "transactionTypeIncomeDesc": "Recurring paycheck, retainer, or scheduled deposit",
-        "transactionTypeLockedTooltip": "Transaction type can't be changed after the recurring payment is created",
+        "transactionTypeLockedTooltip": "You can't change the transaction type after creation",
         "amountLabel": "Expected amount",
         "amountPlaceholder": "0.00",
         "currencyLabel": "Currency",
@@ -121,8 +121,8 @@
           "hint": "A due date on Saturday or Sunday moves to the weekday you pick."
         },
         "lastDay": {
-          "toggleLabel": "Pay on the last day of every month",
-          "hint": "Follows each month's length. Turn it off to always pay on day {day}."
+          "toggleLabel": "Repeat on the last day of each month",
+          "hint": "Turn off to repeat on day {day} each month."
         },
         "schedulePreview": {
           "label": "Upcoming payment dates"
@@ -138,11 +138,11 @@
         "payeeHint": "Applied to matched transactions that don't already have a payee.",
         "tagsLabel": "Tags",
         "tagsPlaceholder": "Select tags",
-        "tagsHint": "Added to every transaction linked to this subscription. Existing tags are kept.",
+        "tagsHint": "These tags are added to every linked transaction. Existing tags are kept.",
         "matchingRulesLabel": "Matching rules",
-        "matchingRulesDescription": "Define rules to automatically match transactions to this subscription",
+        "matchingRulesDescription": "Choose which transactions to link automatically",
         "notesLabel": "Notes",
-        "notesPlaceholder": "Optional notes about this subscription",
+        "notesPlaceholder": "Optional notes about this recurring transaction",
         "update": "Update",
         "create": "Create",
         "rulesCount": "{count} matching rule configured | {count} matching rules configured",
@@ -151,11 +151,11 @@
         "typeInstallmentDesc": "Financed purchase paid over a fixed number of payments",
         "installmentScheduleHint": "Set the first payment date and number of payments to track this plan.",
         "installmentTotalCommitment": "Total commitment: {total}",
-        "validationInstallmentRequiresSchedule": "Installments need a payment schedule date.",
-        "validationInstallmentRequiresCount": "Installments need a number of payments.",
+        "validationInstallmentRequiresSchedule": "Select a first payment date.",
+        "validationInstallmentRequiresCount": "Enter the number of payments.",
         "dueDateLabel": "Payment schedule date",
-        "dueDateDescription": "When set, this subscription gets a payment schedule you can mark paid each billing cycle.",
-        "maxOccurrencesLabel": "Number of installments",
+        "dueDateDescription": "You can confirm each payment on the schedule.",
+        "maxOccurrencesLabel": "Number of payments",
         "maxOccurrencesPlaceholder": "Leave blank for indefinite",
         "maxOccurrencesInstallmentPlaceholder": "e.g. 12",
         "remindBeforeLabel": "Remind me before due date",
@@ -170,7 +170,8 @@
           "1_week": "1 week before",
           "2_weeks": "2 weeks before",
           "1_month": "1 month before"
-        }
+        },
+        "incomeNamePlaceholder": "e.g. Paycheck, rental income"
       },
       "progress": {
         "title": "Installment progress",
@@ -178,7 +179,8 @@
         "paidOfTotal": "{paid} of {total} paid",
         "remaining": "{count} payments left",
         "remainingTotal": "{amount} remaining",
-        "completedNote": "Plan complete"
+        "completedNote": "Plan complete",
+        "receivedOfTotal": "{paid} of {total} received"
       },
       "rules": {
         "selectField": "Select field",
@@ -201,31 +203,33 @@
           "expense": "Expense"
         }
       },
-      "createSuccess": "Recurring payment created successfully",
-      "createError": "Failed to create recurring payment",
-      "updateSuccess": "Recurring payment updated successfully",
-      "updateError": "Failed to update recurring payment",
-      "deleteSuccess": "Recurring payment deleted successfully",
-      "deleteError": "Failed to delete recurring payment",
-      "deleteConfirmTitle": "Delete recurring payment?",
-      "deleteConfirmDescription": "Are you sure you want to delete this recurring payment? This action cannot be undone.",
+      "createSuccess": "Recurring transaction created",
+      "createError": "Failed to create recurring transaction",
+      "updateSuccess": "Recurring transaction updated",
+      "updateError": "Failed to update recurring transaction",
+      "deleteSuccess": "Recurring transaction deleted",
+      "deleteError": "Failed to delete recurring transaction",
+      "deleteConfirmTitle": "Delete recurring transaction?",
+      "deleteConfirmDescription": "This can't be undone.",
       "deleteConfirm": "Delete",
-      "toggleError": "Failed to update recurring payment status",
+      "toggleError": "Failed to update recurring transaction status",
       "unlinkSuccess": "Transaction unlinked successfully",
       "unlinkError": "Failed to unlink transaction",
       "unlinkConfirmTitle": "Unlink this payment?",
-      "unlinkConfirmDescription": "{payment} will be removed from this subscription's history. The transaction itself won't be deleted.",
+      "unlinkConfirmDescription": "{payment} will be removed from this history. The transaction itself won't be deleted.",
       "unlinkConfirmAction": "Unlink",
       "suggestError": "Failed to load suggested matches",
       "linkSuccess": "Transactions linked successfully",
       "linkError": "Failed to link transactions",
       "emptyState": {
-        "title": "No recurring payments yet",
-        "description": "Add your first recurring charge or bill to start tracking recurring payments"
+        "title": "No recurring expenses",
+        "description": "Add a subscription, bill or installment to track upcoming expenses.",
+        "incomeTitle": "No recurring income",
+        "incomeDescription": "Add a paycheck or another regular deposit."
       },
       "sort": {
         "label": "Sort",
-        "ariaLabel": "Sort recurring payments",
+        "ariaLabel": "Sort recurring transactions",
         "dueDate": "Due date · soonest",
         "amount": "Amount · high to low",
         "name": "Name · A–Z",
@@ -241,7 +245,7 @@
         "paused": "Paused ({count})"
       },
       "errorState": {
-        "title": "Couldn't load your subscriptions",
+        "title": "Couldn't load recurring transactions",
         "description": "Something went wrong while loading the list. Check your connection and try again.",
         "retry": "Try again"
       },
@@ -254,7 +258,6 @@
         "monthlyCost": "~{amount}/mo",
         "incomeLabel": "Expected income",
         "monthlyIncome": "~{amount}/mo",
-        "acrossIncome": "across {count} active income payment | across {count} active income payments",
         "percentOfIncome": "{percent}% of avg income",
         "projectedPerYearLabel": "Projected / yr",
         "activeCountLabel": "Active",
@@ -263,10 +266,10 @@
       "candidates": {
         "discover": "Discover",
         "title": "Discover subscriptions",
-        "description": "We analyze your transaction history to find recurring payments that might be subscriptions.",
+        "description": "Find subscriptions in your transaction history.",
         "lastScanned": "Last scanned {time}",
         "emptyTitle": "No new subscriptions found",
-        "emptyDescription": "We couldn't find any new recurring payment patterns in your transaction history.",
+        "emptyDescription": "We couldn't find any new recurring expenses in your transaction history.",
         "add": "Add",
         "dismiss": "Dismiss",
         "basedOnTransactions": "Based on {count} transactions",
@@ -287,14 +290,15 @@
         "sampleTransactionsTitle": "Sample transactions",
         "sampleTransactionsDescription": "These are sample transactions that triggered this subscription detection.",
         "noTransactionsFound": "No transactions found",
-        "acceptLinkFailed": "The recurring payment was created, but the discovered candidate couldn't be marked as accepted. It may show up in Discover again."
+        "acceptLinkFailed": "The recurring transaction was created. The suggestion may appear again because we couldn't mark it as accepted."
       },
       "periods": {
         "status": {
           "paid": "Paid",
           "overdue": "Overdue",
           "skipped": "Skipped",
-          "upcoming": "Upcoming"
+          "upcoming": "Upcoming",
+          "received": "Received"
         },
         "nextDue": "Next due",
         "overdueBadge": "Overdue",
@@ -316,14 +320,14 @@
           "skip": "Skip",
           "unlinkTransaction": "Unlink transaction",
           "revert": "Revert",
-          "move": "Pay this one on another day"
+          "move": "Change the date of this payment"
         },
         "dialogs": {
           "revertTitle": "Revert period",
           "revertConfirm": "Revert",
-          "revertDescription": "This period will be marked as unpaid again.",
-          "revertDescriptionUnlinksTransaction": "The linked transaction will be detached, and this period will be marked as unpaid.",
-          "revertDescriptionDeletesTransaction": "The generated transaction will be deleted, and this period will be marked as unpaid."
+          "revertDescription": "This period will be open again.",
+          "revertDescriptionUnlinksTransaction": "This will unlink the transaction and reopen the period.",
+          "revertDescriptionDeletesTransaction": "This will delete the generated transaction and reopen the period."
         },
         "moveDialog": {
           "title": "Move this payment",
@@ -344,7 +348,8 @@
           "transactionLoadFailed": "Failed to load transaction",
           "periodMoved": "Payment moved to {date}",
           "moveFailed": "Couldn't move the payment. Try again."
-        }
+        },
+        "receivedAt": "Received {date}"
       },
       "actions": {
         "more": "More actions"
@@ -360,12 +365,12 @@
       "editors": {
         "basics": {
           "title": "Basics",
-          "description": "Name, kind and expected amount.",
+          "description": "Name and expected amount.",
           "edit": "Edit basics",
           "kindPlaceholder": "Select a kind",
           "currencyPlaceholder": "Select a currency",
           "firstPaymentDueLabel": "First payment due",
-          "installmentScheduleRequired": "An installment plan needs a first payment date and a number of payments."
+          "installmentScheduleRequired": "Set a first payment date and number of payments."
         },
         "schedule": {
           "title": "Schedule",
@@ -373,7 +378,7 @@
           "edit": "Edit schedule",
           "frequencyPlaceholder": "Select a frequency",
           "clearDueDate": "Clear",
-          "detectionOnlyHint": "Without a due date this subscription only detects matching transactions — no payment periods or reminders.",
+          "detectionOnlyHint": "Without a date, matching still works but no schedule or reminders are created.",
           "emailOn": "On",
           "emailOff": "Off"
         },
@@ -386,7 +391,7 @@
           "modeRecordLabel": "Auto-record payments",
           "modeRecordDesc": "Book the payment for me on the due date.",
           "modeManualLabel": "Handle it myself",
-          "modeManualDesc": "I'll mark payments as paid myself.",
+          "modeManualDesc": "I'll confirm each payment myself.",
           "accountPlaceholder": "Select an account",
           "accountOptionalHint": "Used when booking payments.",
           "accountRequiredHint": "Payments are booked against this account.",
@@ -395,7 +400,7 @@
           "matchNeedsRule": "Add at least one complete rule — matching can't run without one.",
           "summaryRecord": "Auto-records into {account}",
           "summaryRecordNoAccount": "Auto-records payments on the due date",
-          "summaryManual": "You mark payments as paid",
+          "summaryManual": "You confirm each payment",
           "selectTransactionType": "Select a type",
           "removeRule": "Remove rule",
           "removeKeyword": "Remove keyword"
@@ -408,7 +413,10 @@
           "notesEmpty": "None",
           "tagsMore": "+{count} more"
         }
-      }
+      },
+      "expenses": "Expenses",
+      "addIncome": "Add income",
+      "addExpense": "Add expense"
     }
   }
 }

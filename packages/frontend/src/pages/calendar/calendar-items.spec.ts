@@ -164,7 +164,12 @@ describe('buildCalendarItems', () => {
     expect(byKey['tx-expired']).toMatchObject({ dayKey: key({ date: subDays(today, 30) }), overdueSince: null });
     expect(byKey['tx-future']).toMatchObject({ name: 'Rent', dayKey: key({ date: addDays(today, 2) }) });
 
-    expect(byKey[`recurring-s1-${nextDue}`]).toMatchObject({ periodId: 'p1', amount: -15, overdueSince: null });
+    expect(byKey[`recurring-s1-${nextDue}`]).toMatchObject({
+      periodId: 'p1',
+      amount: -15,
+      transactionType: TRANSACTION_TYPES.expense,
+      overdueSince: null,
+    });
     expect(byKey[`recurring-s1-${key({ date: addDays(today, 35) })}`]).toMatchObject({ periodId: null });
   });
 
@@ -278,10 +283,14 @@ describe('buildOverdueSubscriptionItems', () => {
     ).toEqual([]);
     expect(buildOverdueSubscriptionItems({ ...params, subscriptions: [overdue], todayOccurrences: null })).toEqual([]);
 
-    const noAmount = { ...overdue, expectedAmount: null } as SubscriptionListItem;
+    const noAmount = {
+      ...overdue,
+      expectedAmount: null,
+      transactionType: TRANSACTION_TYPES.income,
+    } as SubscriptionListItem;
     for (const todayOccurrences of [[], null]) {
       expect(buildOverdueSubscriptionItems({ ...params, subscriptions: [noAmount], todayOccurrences })).toEqual([
-        expect.objectContaining({ periodId: 'p1', amount: null }),
+        expect.objectContaining({ periodId: 'p1', amount: null, transactionType: TRANSACTION_TYPES.income }),
       ]);
     }
   });

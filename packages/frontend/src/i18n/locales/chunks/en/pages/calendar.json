@@ -67,7 +67,7 @@
       "skip": "Skip",
       "link": "Link transaction",
       "openDetails": "Open details",
-      "openRecurring": "Open recurring payment"
+      "openRecurring": "Open recurring transaction"
     },
     "confirm": {
       "markPaid": {
@@ -80,13 +80,13 @@
         "title": "Skip this payment?",
         "description": "{name}, due {date}, is marked as skipped. No transaction is recorded, and later payments stay on schedule.",
         "installment": "It counts as one of the plan's payments. If it's the last one, the plan ends.",
-        "undo": "To undo this, open the recurring payment and revert it there.",
+        "undo": "To undo this, open the recurring transaction and revert it there.",
         "action": "Skip payment"
       },
       "link": {
         "title": "Link this transaction?",
         "description": "The {amount} transaction from {transactionDate} is saved as the payment for {name}, due {date}.",
-        "effect": "The payment is marked as paid. No new transaction is created, but this one may get the recurring payment's payee and tags.",
+        "effect": "This confirms the payment without creating a new transaction. The linked transaction may get the payee and tags of the recurring transaction.",
         "pick": "Choose the transaction that matches {name}, due {date}. You confirm before it's linked."
       }
     },
@@ -115,7 +115,7 @@
           "label": "Past transactions"
         },
         "recurringPayments": {
-          "label": "Recurring payments"
+          "label": "Recurring transactions"
         },
         "plannedPayments": {
           "label": "Planned payments"

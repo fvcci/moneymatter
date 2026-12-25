@@ -35,6 +35,7 @@ export type CalendarItem =
   | (CalendarItemBase & { kind: 'posted' | 'planned'; transaction: TransactionModel })
   | (CalendarItemBase & {
       kind: 'recurring';
+      transactionType: TRANSACTION_TYPES;
       subscriptionId: RecordId;
       /** The open period to pay, skip or link; null when the occurrence is a later one. */
       periodId: RecordId | null;
@@ -145,6 +146,7 @@ export const buildCalendarItems = ({
       categoryId: occurrence.categoryId,
       accountId: occurrence.accountId,
       overdueSince: isOverdue ? occurrence.dueDate : null,
+      transactionType: occurrence.transactionType,
       subscriptionId: occurrence.subscriptionId,
       periodId: isActionable ? currentPeriod!.id : null,
     });
@@ -200,6 +202,7 @@ export const buildOverdueSubscriptionItems = ({
         categoryId: subscription.categoryId,
         accountId: subscription.accountId,
         overdueSince: period.dueDate,
+        transactionType: subscription.transactionType,
         subscriptionId: subscription.id,
         periodId: period.id,
       },

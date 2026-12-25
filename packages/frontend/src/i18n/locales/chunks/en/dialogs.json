@@ -464,7 +464,7 @@
       "templates": {
         "trigger": "Templates",
         "filterPlaceholder": "Find a template…",
-        "emptyState": "Templates fill this form with details you enter often — amount, account, category, payee, tags, note. They never add anything on their own; for something that repeats on a schedule use Recurring Payments.",
+        "emptyState": "Templates fill this form with details you enter often — amount, account, category, payee, tags, note. For transactions that repeat on a schedule, use Recurring transactions.",
         "noMatches": "No templates match.",
         "loadError": "Couldn't load your templates.",
         "saveCurrent": "Save current as template",
@@ -857,7 +857,7 @@
     },
     "subscriptionMarkPaid": {
       "title": "Mark payment",
-      "description": "Adds a transaction for {name} to the account below and marks this payment as paid.",
+      "description": "This adds a transaction for {name} to the account below and updates the schedule.",
       "chooseDescription": "How do you want to record this payment for {name}?",
       "amountLabel": "Amount",
       "amountPlaceholder": "0.00",
@@ -870,18 +870,21 @@
       "recordModeMarkTitle": "Just mark as paid",
       "recordModeMarkDescription": "Updates the schedule only — no transaction is created.",
       "recordModeTransactionTitle": "Create a transaction",
-      "recordModeTransactionDescription": "Book a real expense in an account. It's linked for future payments too.",
+      "recordModeTransactionDescription": "Record a transaction in an account and use that account for future payments.",
       "useExistingTitle": "Use the existing payment",
-      "useExistingDescription": "A transaction linked to this subscription is already recorded in this period. Nothing new is added to your account.",
+      "useExistingDescription": "A linked transaction already covers this period. Nothing new is added to your account.",
       "recordNewTitle": "Record a new payment",
       "recordNewDescription": "Adds another transaction for this period. The existing payment stays as it is.",
-      "linkedPaymentDescription": "{name} already has a payment in this period. Choose how to mark it paid.",
+      "linkedPaymentDescription": "A payment for {name} already exists for this period. Choose how to record it.",
       "confirmUseExisting": "Use this payment",
       "previewUnavailable": "Couldn't check for payments already recorded in this period. Review the details before recording a new one.",
       "notifications": {
         "markedAsPaid": "Payment recorded",
         "markAsPaidFailed": "Failed to record payment"
-      }
+      },
+      "incomeTitle": "Record income",
+      "confirmReceived": "Mark as received",
+      "receivedDate": "Date received"
     },
     "loanPayment": {
       "title": "Loan payment",

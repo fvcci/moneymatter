@@ -20,11 +20,6 @@ export function calculatePercentageDifference(_a: number, _b: number): number {
     return a > 0 ? 100 : -100;
   }
 
-  // If current value is zero, it's a 100% decrease
-  if (a === 0) {
-    return -100;
-  }
-
   // Standard percentage change formula: ((current - previous) / |previous|) * 100
   const percent = ((a - b) / Math.abs(b)) * 100;
   return percent;

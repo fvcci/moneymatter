@@ -28,7 +28,7 @@ import { cn } from '@/lib/utils';
 import { getCurrencyDecimals } from '@/js/helpers/currency-decimals';
 import { toLocalCurrencyNumber } from '@/js/helpers/formatters';
 import { useAccountsStore } from '@/stores';
-import type { AccountModel } from '@bt/shared/types';
+import { type AccountModel, TRANSACTION_TYPES } from '@bt/shared/types';
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
 import { storeToRefs } from 'pinia';
 import { computed, ref } from 'vue';
@@ -43,10 +43,11 @@ import { type RecordMode, resolvePayAction } from './resolve-pay-action';
 interface PayableSubscription {
   id: string;
   name: string;
+  transactionType: TRANSACTION_TYPES;
   /** Decimal expected amount; null means the amount varies per payment. */
   expectedAmount: number | null;
   expectedCurrencyCode: string | null;
-  /** Account the generated expense is booked against. null = no account yet. */
+  /** Account the generated transaction is booked against. null = no account yet. */
   accountId: string | null;
 }
 
@@ -68,7 +69,7 @@ const { mutate: markPaid, isPending: isMarkPending } = useMutation({
   mutationFn: markSubscriptionPeriodPaid,
   onSuccess: () => {
     invalidateSubscriptionQueries();
-    // Booking an expense creates a transaction, so refresh all transaction-aware queries.
+    // Booking a payment creates a transaction, so refresh all transaction-aware queries.
     queryClient.invalidateQueries({ queryKey: [VUE_QUERY_GLOBAL_PREFIXES.transactionChange] });
     addSuccessNotification(t('dialogs.subscriptionMarkPaid.notifications.markedAsPaid'));
     isDialogOpen.value = false;
@@ -87,6 +88,7 @@ const { mutate: markPaid, isPending: isMarkPending } = useMutation({
 
 const isDialogOpen = ref(false);
 const activeSubscription = ref<PayableSubscription | null>(null);
+const isIncome = computed(() => activeSubscription.value?.transactionType === TRANSACTION_TYPES.income);
 const activePeriodId = ref<string | null>(null);
 const amount = ref<string>('');
 const paidDate = ref<Date>(new Date());
@@ -123,7 +125,9 @@ const modeLabels = computed<Record<RecordMode, { title: string; description: str
     description: 'dialogs.subscriptionMarkPaid.useExistingDescription',
   },
   mark: {
-    title: 'dialogs.subscriptionMarkPaid.recordModeMarkTitle',
+    title: isIncome.value
+      ? 'dialogs.subscriptionMarkPaid.confirmReceived'
+      : 'dialogs.subscriptionMarkPaid.recordModeMarkTitle',
     description: 'dialogs.subscriptionMarkPaid.recordModeMarkDescription',
   },
   transaction: hasAccount.value
@@ -208,7 +212,9 @@ const confirmLabel = computed(() => {
   if (recordMode.value === 'existing') return t('dialogs.subscriptionMarkPaid.confirmUseExisting');
   return isBooking.value
     ? t('dialogs.subscriptionMarkPaid.confirm')
-    : t('dialogs.subscriptionMarkPaid.confirmMarkOnly');
+    : isIncome.value
+      ? t('dialogs.subscriptionMarkPaid.confirmReceived')
+      : t('dialogs.subscriptionMarkPaid.confirmMarkOnly');
 });
 
 /**
@@ -315,7 +321,9 @@ defineExpose({ triggerPay, isPending });
 
 <template>
   <ResponsiveDialog v-model:open="isDialogOpen" dialog-content-class="max-w-md">
-    <template #title>{{ $t('dialogs.subscriptionMarkPaid.title') }}</template>
+    <template #title>{{
+      isIncome ? $t('dialogs.subscriptionMarkPaid.incomeTitle') : $t('dialogs.subscriptionMarkPaid.title')
+    }}</template>
     <template #description>
       <template v-if="linkedPayments.length > 0">
         {{ $t('dialogs.subscriptionMarkPaid.linkedPaymentDescription', { name: activeSubscription?.name }) }}
@@ -424,7 +432,9 @@ defineExpose({ triggerPay, isPending });
 
         <DateField
           v-model="paidDate"
-          :label="$t('dialogs.subscriptionMarkPaid.dateLabel')"
+          :label="
+            isIncome ? $t('dialogs.subscriptionMarkPaid.receivedDate') : $t('dialogs.subscriptionMarkPaid.dateLabel')
+          "
           :calendar-options="{ maxDate: today }"
         />
 

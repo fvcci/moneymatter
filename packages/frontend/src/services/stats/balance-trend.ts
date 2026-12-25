@@ -1,9 +1,9 @@
 import { BalanceHistoryEntity, CombinedBalanceHistoryEntity, getCombinedBalanceHistory } from '@/api';
-import { format } from 'date-fns';
 
 // TODO: optimize implementation
 export function aggregateBalanceTrendData(data: BalanceHistoryEntity[]) {
-  const formatDate = (date: string | Date) => format(new Date(date), 'yyyy-MM-dd');
+  // History keys represent calendar days at UTC midnight, including across DST changes.
+  const formatDate = (date: string | Date) => new Date(date).toISOString().slice(0, 10);
 
   // Extract unique account IDs and dates from the data.
   const accountIds = new Set(data.map((item) => item.accountId));
@@ -15,8 +15,8 @@ export function aggregateBalanceTrendData(data: BalanceHistoryEntity[]) {
 
   // Generate a list of all dates from the earliest to the latest.
   const allDates: string[] = [];
-  // oxlint-disable-next-line no-unmodified-loop-condition -- dt is mutated via setDate()
-  for (let dt = firstDate; dt <= lastDate; dt.setDate(dt.getDate() + 1)) {
+  // oxlint-disable-next-line no-unmodified-loop-condition -- dt is mutated via setUTCDate()
+  for (let dt = firstDate; dt <= lastDate; dt.setUTCDate(dt.getUTCDate() + 1)) {
     allDates.push(formatDate(dt));
   }
 
@@ -51,7 +51,7 @@ export function aggregateBalanceTrendData(data: BalanceHistoryEntity[]) {
         filledDataPerAccount[accountId][date] = currentEntry.amount;
       } else if (!filledDataPerAccount[accountId][date]) {
         const previousDate = new Date(date);
-        previousDate.setDate(previousDate.getDate() - 1);
+        previousDate.setUTCDate(previousDate.getUTCDate() - 1);
         filledDataPerAccount[accountId][date] = filledDataPerAccount[accountId][formatDate(previousDate)] || 0;
       }
     });

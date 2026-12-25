@@ -1,6 +1,6 @@
 import { registerCurrencyDecimals, resetCurrencyDecimals } from '@/js/helpers/currency-decimals';
 import { useCurrenciesStore } from '@/stores/currencies';
-import { ACCOUNT_CATEGORIES, type AccountModel } from '@bt/shared/types';
+import { ACCOUNT_CATEGORIES, BANK_PROVIDER_TYPE, type AccountModel } from '@bt/shared/types';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -50,6 +50,21 @@ describe('AccountListRow currency icon', () => {
   beforeEach(() => {
     resetCurrencyDecimals();
     registerCurrencyDecimals({ entries: [{ code: 'BTC', decimals: 8, isCustom: true, symbol: '₿' }] });
+  });
+
+  it('shows the linked provider even when a folder supplies the subtitle', async () => {
+    const wrapper = mountRow({ currencyCode: 'USD' });
+    expect(wrapper.text()).not.toContain('pages.integrations.providers.');
+    await wrapper.setProps({
+      account: {
+        ...buildAccount({ currencyCode: 'USD' }),
+        bankDataProviderConnectionId: 'connection' as AccountModel['bankDataProviderConnectionId'],
+        bankProviderType: BANK_PROVIDER_TYPE.SIMPLEFIN,
+      },
+      subtitle: 'Travel',
+    });
+    expect(wrapper.text()).toContain('pages.integrations.providers.simplefin.name');
+    expect(wrapper.text()).toContain('Travel');
   });
 
   it('shows the flag of an ISO currency before the code', () => {

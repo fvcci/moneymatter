@@ -5,6 +5,7 @@ describe('calculatePercentageDifference', () => {
   test.each([
     [0, 0, 0, 'returns 0 when both numbers are 0'],
     [0, 10, -100, 'returns -100 when current is 0'],
+    [0, -100, 100, 'breaking even improves on a deficit'],
     [10, 0, 100, 'returns 100 when previous is 0 and current is positive'],
     [-10, 0, -100, 'returns -100 when previous is 0 and current is negative'],
     [20, -20, 200, 'calculates percentage for opposite signs (positive from negative)'],

@@ -23,7 +23,7 @@
     "settings": "Settings",
     "planned": {
       "planned": "Planning",
-      "subscriptions": "Recurring payments",
+      "subscriptions": "Recurring transactions",
       "budgets": "Trackers",
       "goals": "Goals"
     },
@@ -298,8 +298,8 @@
             "description": "Create spending limits for categories"
           },
           "create-subscription": {
-            "title": "Create a subscription",
-            "description": "Set up recurring payments to track your subscriptions"
+            "title": "Create a recurring transaction",
+            "description": "Track a paycheck, subscription or bill"
           },
           "create-account-group": {
             "title": "Create an account group",

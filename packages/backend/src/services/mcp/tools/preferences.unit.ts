@@ -30,6 +30,15 @@ beforeEach(() => {
 });
 
 describe('get_preferences', () => {
+  it('exposes saved exclusions for category lookup without enabling writes or echoing invalid IDs', async () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const widget = { widgetId: 'spending-pace', config: { excludedCategoryIds: [id, 'private', null] } };
+    jest.mocked(getUserSettings).mockResolvedValue({ dashboard: { widgets: [widget] } } as never);
+    const result = parseToolResult({ result: await read.handler(reader) });
+    expect(result).toMatchObject({ dashboard: { widgets: [{ config: { excludedCategoryIds: [id] } }] } });
+    expect(result).not.toHaveProperty('dashboard.widgets.0.configurable.excludedCategoryIds');
+  });
+
   it('returns the caller’s preferences and only valid display fields for each widget', async () => {
     jest.mocked(getUserSettings).mockResolvedValue({
       locale: 'en',

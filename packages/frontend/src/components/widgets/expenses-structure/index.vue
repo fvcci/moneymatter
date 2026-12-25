@@ -17,7 +17,7 @@
         </DesktopOnlyTooltip>
         <span v-else :class="cn(isNarrow && 'truncate')">{{ widgetTitle }}</span>
 
-        <ExcludedCountBadge v-if="hasExcludedStats" :count="excludedCategoryIds.length" test-id="es-excluded-badge" />
+        <ExcludedCountBadge v-if="hasExcludedStats" :category-ids="excludedCategoryIds" test-id="es-excluded-badge" />
       </div>
     </template>
 

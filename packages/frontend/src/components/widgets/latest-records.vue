@@ -19,7 +19,7 @@ import { useRootStore } from '@/stores';
 import { useQuery } from '@tanstack/vue-query';
 import { ArrowUpRightIcon, ListIcon } from '@lucide/vue';
 import { differenceInCalendarDays, format, isAfter, parseISO } from 'date-fns';
-import { SUBSCRIPTION_PERIOD_STATUSES } from '@bt/shared/types';
+import { SUBSCRIPTION_PERIOD_STATUSES, TRANSACTION_TYPES } from '@bt/shared/types';
 import { storeToRefs } from 'pinia';
 import { computed, ref } from 'vue';
 
@@ -135,6 +135,7 @@ function handleMarkPaid({ subscription }: { subscription: SubscriptionListItem }
   markPaidDialogRef.value?.triggerPay({
     subscription: {
       id: subscription.id,
+      transactionType: subscription.transactionType,
       name: subscription.name,
       expectedAmount: subscription.expectedAmount ?? null,
       expectedCurrencyCode: subscription.expectedCurrencyCode ?? null,
@@ -164,7 +165,7 @@ const isDataEmpty = computed(
         {{ $t('dashboard.widgets.latestTransactions.title') }}
         <ExcludedCountBadge
           v-if="excludedCategoryIds.length"
-          :count="excludedCategoryIds.length"
+          :category-ids="excludedCategoryIds"
           test-id="lr-excluded-badge"
         />
       </span>
@@ -242,7 +243,11 @@ const isDataEmpty = computed(
               class="h-7 shrink-0 px-2 text-xs"
               @click="handleMarkPaid({ subscription: sub })"
             >
-              {{ $t('widgets.latestRecords.payAction') }}
+              {{
+                sub.transactionType === TRANSACTION_TYPES.income
+                  ? $t('dialogs.subscriptionMarkPaid.confirmReceived')
+                  : $t('widgets.latestRecords.payAction')
+              }}
             </UiButton>
           </div>
         </div>

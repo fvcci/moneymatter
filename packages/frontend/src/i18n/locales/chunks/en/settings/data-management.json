@@ -78,8 +78,8 @@
           "transactionsDescription": "Transactions, accounts, balance history, categories, tags, payees, vehicles and transaction templates",
           "budgets": "Trackers",
           "budgetsDescription": "Trackers, budget lines and periods, and goals",
-          "subscriptions": "Subscriptions & reminders",
-          "subscriptionsDescription": "Recurring subscriptions and bill reminders",
+          "subscriptions": "Recurring transactions and reminders",
+          "subscriptionsDescription": "Recurring income, expenses and reminders",
           "investments": "Investments",
           "investmentsDescription": "Portfolios, holdings, investment transactions, transfers"
         },

@@ -94,6 +94,30 @@ describe('buildQuickAddPayload', () => {
     });
   });
 
+  it('drops hidden expense choices when switching to income and supports a variable paycheck', () => {
+    const form = buildForm({
+      name: 'Paycheck',
+      transactionType: TRANSACTION_TYPES.income,
+      type: SUBSCRIPTION_TYPES.installment,
+      maxOccurrences: 3,
+      expectedAmount: 2200,
+      nextPaymentDate: new Date(2025, 6, 1),
+    });
+    const paycheck = buildQuickAddPayload({ form, now: NOW });
+    expect(paycheck).toMatchObject({
+      transactionType: TRANSACTION_TYPES.income,
+      type: SUBSCRIPTION_TYPES.subscription,
+      expectedAmount: 2200,
+      dueDate: '2025-07-01',
+    });
+    expect(paycheck).not.toHaveProperty('maxOccurrences');
+
+    const variable = buildQuickAddPayload({ form: { ...form, expectedAmount: null }, now: NOW });
+    expect(variable).toMatchObject({ transactionType: TRANSACTION_TYPES.income, type: SUBSCRIPTION_TYPES.bill });
+    expect(variable).not.toHaveProperty('expectedAmount');
+    expect(variable).not.toHaveProperty('expectedCurrencyCode');
+  });
+
   it('builds an amount-less bill payload', () => {
     const payload = buildQuickAddPayload({
       form: buildForm({ type: SUBSCRIPTION_TYPES.bill, expectedAmount: null }),
