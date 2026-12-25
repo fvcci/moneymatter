@@ -353,47 +353,62 @@ describe('financial projections page', () => {
     expect(isDisabled({ wrapper, text: SAVE })).toBe(true);
   });
 
-  it.each([false, true])('saves a single copy and keeps the original, lost reply and read: %s', async (offline) => {
-    const { wrapper, router } = await mountPage();
-    await field({ wrapper, label: INCOME }).setValue('70000');
+  it.each(['normal', 'offline', 'offline then conflict'])(
+    'saves a single copy and keeps the original: %s',
+    async (scenario) => {
+      const { wrapper, router } = await mountPage();
+      await field({ wrapper, label: INCOME }).setValue('70000');
 
-    const saveCopy = async () => {
-      await wrapper.get('button[aria-label="analytics.projections.actions.more"]').trigger('click');
-      await flushPromises();
-      // The menu is portaled to the body, outside the wrapper.
-      const copyItem = new DOMWrapper(document.body)
-        .findAll('[role="menuitem"]')
-        .find((item) => item.text() === 'analytics.projections.actions.saveAsNew')!;
-      await copyItem.trigger('click');
-    };
+      const saveCopy = async () => {
+        await wrapper.get('button[aria-label="analytics.projections.actions.more"]').trigger('click');
+        await flushPromises();
+        // The menu is portaled to the body, outside the wrapper.
+        const copyItem = new DOMWrapper(document.body)
+          .findAll('[role="menuitem"]')
+          .find((item) => item.text() === 'analytics.projections.actions.saveAsNew')!;
+        await copyItem.trigger('click');
+      };
 
-    if (offline) {
-      vi.mocked(patchUserSettings).mockImplementationOnce(async (patch) => {
-        applyPatch({ patch });
-        vi.mocked(getUserSettings).mockRejectedValueOnce(new NetworkError('offline'));
-        throw new NetworkError('Response lost');
-      });
+      if (scenario !== 'normal') {
+        vi.mocked(patchUserSettings).mockImplementationOnce(async (patch) => {
+          applyPatch({ patch });
+          vi.mocked(getUserSettings).mockRejectedValueOnce(new NetworkError('offline'));
+          throw new NetworkError('Response lost');
+        });
+        await saveCopy();
+        await vi.waitFor(() =>
+          expect(addNotification).toHaveBeenCalledWith(expect.objectContaining({ type: NotificationType.error })),
+        );
+        await flushPromises();
+        expect(stored.projectionPlans).toHaveLength(2);
+      }
+      if (scenario === 'offline then conflict') {
+        vi.mocked(patchUserSettings).mockRejectedValueOnce(
+          new ApiErrorResponseError('Plans changed', { code: API_ERROR_CODES.conflict }),
+        );
+        await saveCopy();
+        await vi.waitFor(() =>
+          expect(addNotification).toHaveBeenCalledWith(
+            expect.objectContaining({ text: 'analytics.projections.errors.conflict' }),
+          ),
+        );
+        await flushPromises();
+      }
       await saveCopy();
       await vi.waitFor(() =>
-        expect(addNotification).toHaveBeenCalledWith(expect.objectContaining({ type: NotificationType.error })),
+        expect(addNotification).toHaveBeenCalledWith(expect.objectContaining({ type: NotificationType.success })),
       );
       await flushPromises();
-      expect(stored.projectionPlans).toHaveLength(2);
-    }
-    await saveCopy();
-    await vi.waitFor(() =>
-      expect(addNotification).toHaveBeenCalledWith(expect.objectContaining({ type: NotificationType.success })),
-    );
-    await flushPromises();
 
-    const [original, copy] = stored.projectionPlans!;
-    expect(stored.projectionPlans).toHaveLength(2);
-    expect(original).toEqual(PLAN);
-    expect(copy).toEqual({ ...PLAN, id: expect.any(String), name: 'Early retirement (2)', income: 70_000 });
-    expect(copy!.id).not.toBe(PLAN.id);
-    expect(field({ wrapper, label: NAME }).element.value).toBe('Early retirement (2)');
-    expect(router.currentRoute.value.query.plan).toBe(copy!.id);
-  });
+      const [original, copy] = stored.projectionPlans!;
+      expect(stored.projectionPlans).toHaveLength(2);
+      expect(original).toEqual(PLAN);
+      expect(copy).toEqual({ ...PLAN, id: expect.any(String), name: 'Early retirement (2)', income: 70_000 });
+      expect(copy!.id).not.toBe(PLAN.id);
+      expect(field({ wrapper, label: NAME }).element.value).toBe('Early retirement (2)');
+      expect(router.currentRoute.value.query.plan).toBe(copy!.id);
+    },
+  );
 
   it('refuses to overwrite a plan changed in another tab and keeps the unsaved edits', async () => {
     const { wrapper } = await mountPage();
@@ -419,6 +434,21 @@ describe('financial projections page', () => {
     expect(addErrorNotification).not.toHaveBeenCalled();
     await button({ wrapper, text: 'analytics.projections.actions.revert' }).trigger('click');
     expect(removeNotification).toHaveBeenCalledWith('projection-plan');
+    expect(removeNotification).not.toHaveBeenCalledWith('api-fetching-error');
+  });
+
+  it('clears a settings network warning when the discard prompt opens', async () => {
+    const { wrapper } = await mountPage();
+    await field({ wrapper, label: NAME }).setValue('My edit');
+    vi.mocked(getUserSettings).mockRejectedValueOnce(new NetworkError('offline'));
+    await button({ wrapper, text: SAVE }).trigger('click');
+    await vi.waitFor(() =>
+      expect(addNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ text: 'common.errors.settingsSaveFailed' }),
+      ),
+    );
+    await button({ wrapper, text: 'analytics.projections.actions.revert' }).trigger('click');
+    expect(removeNotification).toHaveBeenCalledWith('api-fetching-error');
   });
 
   it('shows only the conflict notice when another device saves right before the patch, and keeps the edits', async () => {

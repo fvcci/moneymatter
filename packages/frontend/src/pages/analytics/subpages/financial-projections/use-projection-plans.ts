@@ -29,7 +29,7 @@ interface PlansChange {
  * as saved only if the stored plan equals the submitted one.
  */
 export const useProjectionPlans = () => {
-  const { data, isLoading, isLoadingError, refetch, patchAsync } = useUserSettings();
+  const { data, isLoading, isLoadingError, isRefetchError, refetch, patchAsync } = useUserSettings();
 
   const plans = computed<ProjectionPlan[]>(() => data.value?.projectionPlans ?? []);
 
@@ -46,8 +46,9 @@ export const useProjectionPlans = () => {
       await patchAsync({ projectionPlans: latest, expectedProjectionPlans: latest });
       return 'ok';
     } catch (error) {
-      if (isApiErrorWithCode(error, API_ERROR_CODES.conflict)) return 'conflict';
-      throw error;
+      if (!isApiErrorWithCode(error, API_ERROR_CODES.conflict)) throw error;
+      await fetchLatest().catch(() => null);
+      return 'conflict';
     }
   };
 
@@ -153,6 +154,7 @@ export const useProjectionPlans = () => {
     isLoading,
     // Only a failed first load. A failed refetch keeps the loaded plans, and `save` reports it as `error`.
     isError: isLoadingError,
+    isRefetchError,
     isSaving,
     refetch,
     save,

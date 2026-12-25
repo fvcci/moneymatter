@@ -286,6 +286,7 @@ const {
   plans,
   isLoading: isPlansLoading,
   isError: isPlansError,
+  isRefetchError: isPlansRefetchError,
   isSaving,
   refetch: refetchPlans,
   save: persistPlan,
@@ -548,12 +549,17 @@ const submit = async ({ id, name, expected }: { id: string; name: string; expect
   };
 
   const result = await persistPlan({ plan, original: expected });
-  unconfirmedCopy = result === 'error' && id !== submitted.id ? { source: submitted, id, name } : null;
   if (result !== 'ok') {
+    if (id !== submitted.id) {
+      // A concurrent change to a different plan can reject confirmation of a copy that already exists.
+      const stored = findStored({ id });
+      unconfirmedCopy = stored && !isEqual(stored, plan) ? null : { source: submitted, id, name };
+    }
     reportFailure({ result });
     return;
   }
 
+  unconfirmedCopy = null;
   const hasNewerEdits = !isEqual(draft.value, submitted);
   const hasNewerName = draft.value.name !== submitted.name;
   base.value = plan;
@@ -583,7 +589,9 @@ const saveAsNew = () => {
 const isDeleteOpen = ref(false);
 // On phones a recent notification can cover the bottom sheet's actions.
 watch([isDiscardOpen, isDeleteOpen], ([discard, remove]) => {
-  if (discard || remove) removeNotification(PLAN_NOTIFICATION_ID);
+  if (!discard && !remove) return;
+  removeNotification(PLAN_NOTIFICATION_ID);
+  if (isPlansRefetchError.value) removeNotification('api-fetching-error');
 });
 
 const deletePlan = async () => {

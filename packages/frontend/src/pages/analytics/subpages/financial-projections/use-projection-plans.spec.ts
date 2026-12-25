@@ -229,6 +229,7 @@ describe('useProjectionPlans', () => {
 
     expect(await run(composable)).toBe('conflict');
     expect(stored.projectionPlans).toEqual([a, b]);
+    expect(composable.plans.value).toEqual([a, b]);
   });
 
   it.each(WRITES)('refuses $write when another device saves after the fetch, and shows its plans', async ({ run }) => {
