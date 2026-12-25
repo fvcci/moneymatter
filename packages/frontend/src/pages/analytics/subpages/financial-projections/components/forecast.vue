@@ -7,6 +7,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div role="group" class="flex max-w-full min-w-0" :aria-label="$t('analytics.projections.forecast.metric.label')">
         <PillTabs
+          class="@max-sm/forecast:[&_button]:px-1.5 @max-sm/forecast:[&_button]:text-xs @max-sm/forecast:[&_button]:whitespace-normal"
           :items="metricItems"
           :model-value="metric"
           @update:model-value="(value) => (metric = value as Metric)"
@@ -109,6 +110,7 @@
             </p>
             <i18n-t
               v-else
+              scope="global"
               keypath="analytics.projections.forecast.delta.versus"
               tag="p"
               class="text-muted-foreground mt-1 text-sm wrap-anywhere"
@@ -201,7 +203,7 @@ import { Callout } from '@/components/lib/ui/callout';
 import { type PillTabItem, PillTabs } from '@/components/lib/ui/pill-tabs';
 import { DesktopOnlyTooltip } from '@/components/lib/ui/tooltip';
 import { getSmallestCurrencyUnit, resolveCurrencyDisplay } from '@/js/helpers/currency-decimals';
-import { formatUIAmount, maskAmountText } from '@/js/helpers/formatters';
+import { areAmountsHidden, formatUIAmount, maskAmountText } from '@/js/helpers/formatters';
 import { cn } from '@/lib/utils';
 import type { ProjectionPlan } from '@bt/shared/types';
 import { ArrowDownLeftIcon, ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon } from '@lucide/vue';
@@ -283,12 +285,16 @@ const pickedAge = ref<number | null>(null);
 const hoveredIndex = ref<number | null>(null);
 const stepAnnouncement = ref('');
 
+// Button announcements contain a formatted amount. Clear it as soon as the value or its visibility changes.
+watch([() => props.plan, metric, money, areAmountsHidden], () => {
+  stepAnnouncement.value = '';
+});
+
 watch(
   () => props.plan.id,
   () => {
     pickedAge.value = null;
     hoveredIndex.value = null;
-    stepAnnouncement.value = '';
   },
 );
 

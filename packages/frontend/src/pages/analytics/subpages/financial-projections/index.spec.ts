@@ -1,6 +1,8 @@
 import { type UserSettingsSchema, getUserSettings, patchUserSettings } from '@/api/user-settings';
 import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
+import { NotificationType } from '@/components/notification-center';
 import { ApiErrorResponseError, NetworkError } from '@/js/errors';
+import { areAmountsHidden } from '@/js/helpers/formatters';
 import { ANALYTICS_HEADER_ACTIONS_ID } from '@/pages/analytics/utils';
 import { ROUTES_NAMES } from '@/routes/constants';
 import { API_ERROR_CODES, type ProjectionPlan } from '@bt/shared/types';
@@ -10,14 +12,14 @@ import * as dataMocks from '@tests/mocks';
 import { DOMWrapper, type VueWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { isEqual } from 'lodash-es';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, nextTick } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { RouterView, createMemoryHistory, createRouter } from 'vue-router';
 
 import FinancialProjections from './index.vue';
 
-const { addSuccessNotification, addErrorNotification } = vi.hoisted(() => ({
-  addSuccessNotification: vi.fn(),
+const { addNotification, addErrorNotification } = vi.hoisted(() => ({
+  addNotification: vi.fn(),
   addErrorNotification: vi.fn(),
 }));
 
@@ -33,7 +35,7 @@ vi.mock('@/api/stats', async (importOriginal) => ({
 }));
 vi.mock('@/components/notification-center', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/components/notification-center')>()),
-  useNotificationCenter: () => ({ addSuccessNotification, addErrorNotification }),
+  useNotificationCenter: () => ({ addNotification, addErrorNotification, removeNotification: vi.fn() }),
 }));
 
 // jsdom ships neither; tooltips read hover capability and reka-ui primitives observe sizes.
@@ -98,7 +100,11 @@ const i18n = createI18n({
       analytics: {
         projections: {
           compare: { original: 'Original' },
-          forecast: { delta: { versus: '{amount} vs {name}' }, yearTitle: 'Age {age}, {year}' },
+          forecast: {
+            delta: { versus: '{amount} vs {name}' },
+            yearTitle: 'Age {age}, {year}',
+            chart: { valueText: '{age} {year} {metric} {amount}' },
+          },
           stressTest: { result: '{successes} of {trials} trials, {rate}' },
         },
       },
@@ -238,6 +244,22 @@ describe('financial projections page', () => {
     expect(next.element.disabled).toBe(true);
   });
 
+  it('clears the previous year announcement when the user hides amounts', async () => {
+    const { wrapper } = await mountPage();
+    const live = wrapper.get('section[aria-label="analytics.projections.forecast.title"] [aria-live="polite"]');
+    await wrapper.get('button[aria-label="analytics.projections.forecast.previousYear"]').trigger('click');
+    expect(live.text()).toMatch(/1\D020\D000/);
+
+    try {
+      areAmountsHidden.value = true;
+      await nextTick();
+      expect(live.text()).toBe('');
+      expect(wrapper.get('[role="slider"]').attributes('aria-valuetext')).not.toMatch(/1\D020\D000/);
+    } finally {
+      areAmountsHidden.value = false;
+    }
+  });
+
   it('moves the year details with the chart keys and stays inside the plan', async () => {
     const { wrapper } = await mountPage();
     const chart = wrapper.get('[role="slider"]');
@@ -316,7 +338,11 @@ describe('financial projections page', () => {
 
     await button({ wrapper, text: SAVE }).trigger('click');
     await vi.waitFor(() =>
-      expect(addSuccessNotification).toHaveBeenCalledExactlyOnceWith('analytics.projections.saved'),
+      expect(addNotification).toHaveBeenCalledExactlyOnceWith({
+        id: 'projection-plan-success',
+        type: NotificationType.success,
+        text: 'analytics.projections.saved',
+      }),
     );
     await flushPromises();
 
@@ -337,7 +363,7 @@ describe('financial projections page', () => {
       .findAll('[role="menuitem"]')
       .find((item) => item.text() === 'analytics.projections.actions.saveAsNew')!;
     await copyItem.trigger('click');
-    await vi.waitFor(() => expect(addSuccessNotification).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(addNotification).toHaveBeenCalledTimes(1));
     await flushPromises();
 
     const [original, copy] = stored.projectionPlans!;
@@ -398,7 +424,11 @@ describe('financial projections page', () => {
 
     await button({ wrapper, text: SAVE }).trigger('click');
     await vi.waitFor(() =>
-      expect(addSuccessNotification).toHaveBeenCalledExactlyOnceWith('analytics.projections.saved'),
+      expect(addNotification).toHaveBeenCalledExactlyOnceWith({
+        id: 'projection-plan-success',
+        type: NotificationType.success,
+        text: 'analytics.projections.saved',
+      }),
     );
     await flushPromises();
 

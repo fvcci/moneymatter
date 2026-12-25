@@ -25,6 +25,7 @@
             label-key="name"
             value-key="id"
             :label="$t('analytics.projections.plan.label')"
+            :trigger-aria-label="$t('analytics.projections.plan.label')"
             :placeholder="$t('analytics.projections.plan.unsaved')"
             :disabled="isSaving"
             @update:model-value="selectPlan({ plan: $event })"
@@ -45,6 +46,7 @@
             :values="compareOptions"
             :option-disabled="(option) => option.disabled"
             :label="$t('analytics.projections.compare.label')"
+            :trigger-aria-label="$t('analytics.projections.compare.label')"
             :placeholder="$t('analytics.projections.compare.placeholder')"
             @update:model-value="compareId = $event?.value ?? COMPARE_WITH_ORIGINAL"
           >
@@ -239,7 +241,7 @@ import SelectField from '@/components/fields/select-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Callout } from '@/components/lib/ui/callout';
 import { DesktopOnlyTooltip } from '@/components/lib/ui/tooltip';
-import { useNotificationCenter } from '@/components/notification-center';
+import { NotificationType, useNotificationCenter } from '@/components/notification-center';
 import { cn } from '@/lib/utils';
 import { ANALYTICS_HEADER_ACTIONS_ID } from '@/pages/analytics/utils';
 import { ROUTES_NAMES } from '@/routes/constants';
@@ -274,7 +276,8 @@ const COMPARE_WITH_ORIGINAL = 'original';
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
-const { addSuccessNotification, addErrorNotification } = useNotificationCenter();
+const { addNotification, removeNotification, addErrorNotification } = useNotificationCenter();
+const PLAN_NOTIFICATION_ID = 'projection-plan-success';
 const { baseCurrency } = storeToRefs(useCurrenciesStore());
 
 const {
@@ -553,7 +556,7 @@ const submit = async ({ id, name, expected }: { id: string; name: string; expect
     ? { ...draft.value, id: plan.id, name: hasNewerName ? draft.value.name : plan.name }
     : cloneDeep(plan);
   setPlanQuery({ id: plan.id });
-  addSuccessNotification(t('analytics.projections.saved'));
+  addNotification({ id: PLAN_NOTIFICATION_ID, type: NotificationType.success, text: t('analytics.projections.saved') });
 };
 
 const save = () => {
@@ -567,6 +570,11 @@ const saveAsNew = () => {
 };
 
 const isDeleteOpen = ref(false);
+// On phones a recent save confirmation can cover the bottom sheet's actions.
+watch([isDiscardOpen, isDeleteOpen], ([discard, remove]) => {
+  if (discard || remove) removeNotification(PLAN_NOTIFICATION_ID);
+});
+
 const deletePlan = async () => {
   isDeleteOpen.value = false;
   if (!original.value || isSaving.value) return;
@@ -578,7 +586,11 @@ const deletePlan = async () => {
     return;
   }
   openDefault({ excludedId: removed.id });
-  addSuccessNotification(t('analytics.projections.deleted'));
+  addNotification({
+    id: PLAN_NOTIFICATION_ID,
+    type: NotificationType.success,
+    text: t('analytics.projections.deleted'),
+  });
 };
 
 onBeforeRouteLeave((to) => {

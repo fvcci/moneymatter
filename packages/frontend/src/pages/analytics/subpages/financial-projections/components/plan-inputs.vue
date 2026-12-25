@@ -19,7 +19,7 @@
         <div
           v-for="(group, groupIndex) in section.groups"
           :key="groupIndex"
-          class="grid grid-cols-1 items-start gap-4 @md/plan-inputs:grid-cols-2 @3xl/plan-inputs:grid-cols-4"
+          class="grid grid-cols-1 items-end gap-4 @md/plan-inputs:grid-cols-2 @3xl/plan-inputs:grid-cols-4"
         >
           <template v-for="field in group" :key="field.key">
             <FormattedAmountField
