@@ -523,7 +523,7 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
         <div class="flex items-center gap-3">
           <BrandLogo v-bind="toEntityLogoDisplayProps(subscription)" :name="subscription.name" class="size-10" />
           <h1 class="text-2xl font-semibold tracking-tight">{{ subscription.name }}</h1>
-          <SubscriptionTypeBadge v-if="!isIncome" :type="subscription.type" size="md" />
+          <SubscriptionTypeBadge :type="subscription.type" size="md" />
           <span
             v-if="isCompleted"
             class="bg-success-text/10 text-success-text inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
@@ -624,13 +624,7 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
             </div>
             <div class="flex items-baseline justify-between gap-3">
               <dt class="text-muted-foreground">{{ $t('planned.subscriptions.form.typeLabel') }}</dt>
-              <dd class="text-right font-medium">
-                {{
-                  isIncome
-                    ? $t('planned.subscriptions.form.transactionTypeIncome')
-                    : $t(KIND_LABEL_KEYS[subscription.type])
-                }}
-              </dd>
+              <dd class="text-right font-medium">{{ $t(KIND_LABEL_KEYS[subscription.type]) }}</dd>
             </div>
             <div class="flex items-center justify-between gap-3">
               <dt class="text-muted-foreground">{{ $t('planned.subscriptions.form.currencyLabel') }}</dt>
@@ -820,7 +814,7 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-muted-foreground text-xs font-medium uppercase">
           {{
-            !isIncome && isInstallment
+            isInstallment
               ? $t('planned.subscriptions.progress.title')
               : $t('planned.subscriptions.progress.titleGeneric')
           }}

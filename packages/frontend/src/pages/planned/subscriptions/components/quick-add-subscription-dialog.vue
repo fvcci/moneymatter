@@ -84,7 +84,7 @@ const form = ref<QuickAddFormState>(getInitialState());
 const formError = ref<string | null>(null);
 
 const isIncome = computed(() => form.value.transactionType === TRANSACTION_TYPES.income);
-const isInstallment = computed(() => !isIncome.value && form.value.type === SUBSCRIPTION_TYPES.installment);
+const isInstallment = computed(() => form.value.type === SUBSCRIPTION_TYPES.installment);
 
 const transactionTypeDescription = computed(() =>
   form.value.transactionType === TRANSACTION_TYPES.income
@@ -119,7 +119,7 @@ const validationRules = computed(() => ({
     requiredForSubscription: helpers.withMessage(
       t('planned.subscriptions.form.validationSubscriptionRequiresAmount'),
       (value: number | null, siblings: QuickAddFormState) => {
-        if (isIncome.value || siblings.type !== SUBSCRIPTION_TYPES.subscription) return true;
+        if (siblings.type !== SUBSCRIPTION_TYPES.subscription) return true;
         return value !== null && value > 0;
       },
     ),
@@ -150,8 +150,8 @@ const validationRules = computed(() => ({
   nextPaymentDate: {
     requiredForInstallment: helpers.withMessage(
       t('planned.subscriptions.form.validationInstallmentRequiresSchedule'),
-      (value: Date | null) => {
-        if (!isInstallment.value) return true;
+      (value: Date | null, siblings: QuickAddFormState) => {
+        if (siblings.type !== SUBSCRIPTION_TYPES.installment) return true;
         return value != null;
       },
     ),
@@ -159,8 +159,8 @@ const validationRules = computed(() => ({
   maxOccurrences: {
     requiredForInstallment: helpers.withMessage(
       t('planned.subscriptions.form.validationInstallmentRequiresCount'),
-      (value: number | null) => {
-        if (!isInstallment.value) return true;
+      (value: number | null, siblings: QuickAddFormState) => {
+        if (siblings.type !== SUBSCRIPTION_TYPES.installment) return true;
         return value != null && value > 0;
       },
     ),
@@ -241,7 +241,7 @@ const handleSubmit = () => {
         <p class="text-muted-foreground text-xs leading-snug">{{ transactionTypeDescription }}</p>
       </div>
 
-      <div v-if="!isIncome" class="flex flex-col gap-2">
+      <div class="flex flex-col gap-2">
         <Label class="text-sm font-medium">{{ $t('planned.subscriptions.form.typeLabel') }}</Label>
         <div class="grid grid-cols-3 gap-2">
           <button
@@ -274,7 +274,7 @@ const handleSubmit = () => {
           only-positive
           @blur="touchField('form.expectedAmount')"
         >
-          <template v-if="!isIncome && form.type === SUBSCRIPTION_TYPES.subscription" #label-after>
+          <template v-if="form.type === SUBSCRIPTION_TYPES.subscription" #label-after>
             <span class="text-destructive-text" aria-hidden="true">*</span>
           </template>
         </InputField>

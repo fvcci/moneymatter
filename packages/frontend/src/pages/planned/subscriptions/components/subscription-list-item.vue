@@ -100,7 +100,7 @@ const due = computed<{ label: string; chipClass: string } | null>(() => {
       <div class="min-w-0">
         <div class="flex min-w-0 items-center gap-2">
           <h3 class="min-w-0 truncate font-medium">{{ subscription.name }}</h3>
-          <SubscriptionTypeBadge v-if="!isIncome" :type="subscription.type" class="shrink-0" />
+          <SubscriptionTypeBadge :type="subscription.type" class="shrink-0" />
           <span
             v-if="isCompleted"
             class="bg-success-text/10 text-success-text inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs"

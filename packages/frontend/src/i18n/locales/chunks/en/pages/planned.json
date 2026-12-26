@@ -367,7 +367,7 @@
       "editors": {
         "basics": {
           "title": "Basics",
-          "description": "Name and expected amount.",
+          "description": "Name, type and expected amount.",
           "edit": "Edit basics",
           "kindPlaceholder": "Select a kind",
           "currencyPlaceholder": "Select a currency",

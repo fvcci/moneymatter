@@ -10,6 +10,7 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 
 import QuickAddSubscriptionDialog from './components/quick-add-subscription-dialog.vue';
 import SubscriptionRow from './components/subscription-list-item.vue';
+import SubscriptionTypeBadge from './components/subscription-type-badge.vue';
 import SubscriptionsSummary from './components/subscriptions-summary.vue';
 import Subscriptions from './index.vue';
 import { buildSubscription } from './subscription-fixtures';
@@ -53,6 +54,12 @@ const MIXED_SUBSCRIPTIONS = [
     transactionType: TRANSACTION_TYPES.income,
     type: SUBSCRIPTION_TYPES.bill,
   }),
+  buildSubscription({
+    id: 'settlement' as RecordId,
+    name: 'Settlement',
+    transactionType: TRANSACTION_TYPES.income,
+    type: SUBSCRIPTION_TYPES.installment,
+  }),
 ];
 
 const mountPage = async ({ query = {} }: { query?: Record<string, string> } = {}) => {
@@ -74,6 +81,8 @@ const mountPage = async ({ query = {} }: { query?: Record<string, string> } = {}
       stubs: {
         PillTabs: false,
         SubscriptionsSummary: false,
+        SubscriptionRow: false,
+        SubscriptionTypeBadge: false,
         QuickAddSubscriptionDialog: false,
         TransactionTypeToggle: false,
         Button: { template: '<button><slot /></button>' },
@@ -121,8 +130,20 @@ describe('Recurring transactions', () => {
       SUBSCRIPTION_TYPES.bill,
       SUBSCRIPTION_TYPES.installment,
     ]);
-    expect(names()).toEqual(['Electricity', 'Gym', 'Paycheck', 'Rent received']);
+    expect(names()).toEqual(['Electricity', 'Gym', 'Paycheck', 'Rent received', 'Settlement']);
     expect(wrapper.text()).toContain('Discover');
+    const badges = Object.fromEntries(
+      wrapper
+        .findAllComponents(SubscriptionRow)
+        .map((row) => [row.props('subscription').name, row.getComponent(SubscriptionTypeBadge).text()]),
+    );
+    expect(badges).toEqual({
+      Gym: 'Subscription',
+      Paycheck: 'Subscription',
+      Electricity: 'Bill',
+      'Rent received': 'Bill',
+      Settlement: 'Installment',
+    });
 
     const summary = wrapper.getComponent(SubscriptionsSummary).text();
     expect(summary).toContain('Monthly spending');
@@ -132,10 +153,16 @@ describe('Recurring transactions', () => {
     expect(summary).toContain('across 2 active income payments');
     expect(summary).toMatch(/Active\s*4/);
 
-    await wrapper.get('[data-value="bill"]').trigger('click');
-    await flushPromises();
-    expect(names()).toEqual(['Electricity', 'Rent received']);
-    expect(wrapper.getComponent(SubscriptionsSummary).props('activeFilter')).toBe(SUBSCRIPTION_TYPES.bill);
+    for (const [type, expected] of [
+      [SUBSCRIPTION_TYPES.subscription, ['Gym', 'Paycheck']],
+      [SUBSCRIPTION_TYPES.bill, ['Electricity', 'Rent received']],
+      [SUBSCRIPTION_TYPES.installment, ['Settlement']],
+    ] as const) {
+      await wrapper.get(`[data-value="${type}"]`).trigger('click');
+      await flushPromises();
+      expect(names()).toEqual(expected);
+      expect(wrapper.getComponent(SubscriptionsSummary).props('activeFilter')).toBe(type);
+    }
 
     await wrapper.get('[data-value="all"]').trigger('click');
     expect(names()).toHaveLength(MIXED_SUBSCRIPTIONS.length);

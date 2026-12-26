@@ -132,7 +132,7 @@ const validationRules = computed(() => ({
     requiredForSubscription: helpers.withMessage(
       t('planned.subscriptions.form.validationSubscriptionRequiresAmount'),
       (value: number | null, siblings: BasicsForm) => {
-        if (isIncome.value || siblings.type !== SUBSCRIPTION_TYPES.subscription) return true;
+        if (siblings.type !== SUBSCRIPTION_TYPES.subscription) return true;
         return value !== null && value > 0;
       },
     ),
@@ -214,10 +214,7 @@ const handleSubmit = async () => {
 
   mutate({
     name: form.value.name,
-    type:
-      isIncome.value && !form.value.expectedAmount && form.value.type === SUBSCRIPTION_TYPES.subscription
-        ? SUBSCRIPTION_TYPES.bill
-        : form.value.type,
+    type: form.value.type,
     expectedAmount: form.value.expectedAmount || null,
     expectedCurrencyCode: form.value.expectedAmount ? form.value.expectedCurrencyCode || null : null,
     // A payload switching to installment is rejected without a full schedule, so
@@ -287,7 +284,7 @@ const handleSubmit = async () => {
         </ResponsiveTooltip>
       </div>
 
-      <div v-if="!isIncome">
+      <div>
         <SelectField
           :model-value="selectedTypeOption"
           :values="typeOptions"
@@ -358,7 +355,7 @@ const handleSubmit = async () => {
           @update:model-value="(v: string | number | null) => (form.maxOccurrences = v ? Number(v) : null)"
           @blur="touchField('form.maxOccurrences')"
         />
-        <p v-if="!isIncome && installmentTotalLabel" class="text-muted-foreground text-xs">
+        <p v-if="installmentTotalLabel" class="text-muted-foreground text-xs">
           {{ $t('planned.subscriptions.form.installmentTotalCommitment', { total: installmentTotalLabel }) }}
         </p>
       </div>

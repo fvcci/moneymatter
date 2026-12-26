@@ -367,7 +367,7 @@
       "editors": {
         "basics": {
           "title": "Основне",
-          "description": "Назва й очікувана сума.",
+          "description": "Назва, тип і очікувана сума.",
           "edit": "Редагувати основне",
           "kindPlaceholder": "Оберіть вид",
           "currencyPlaceholder": "Оберіть валюту",
