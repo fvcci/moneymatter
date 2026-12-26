@@ -8,6 +8,6 @@ export const getPreferencesTool = defineTool({
   toolset: 'core',
   access: 'read',
   description:
-    'Read dashboard display and bank sync preferences. Each widget lists its instanceId, placement when saved, configurable options and saved overrides. Missing options use defaults.',
+    'Read dashboard display and bank sync preferences. Each widget lists its instanceId, placement, configurable options and saved overrides. Missing options use defaults. widgetTypes lists what can be added.',
   run: async ({ userId }) => preferencesForMcp({ settings: await getUserSettings({ userId }) }),
 });

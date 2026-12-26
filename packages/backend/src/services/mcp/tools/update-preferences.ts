@@ -8,12 +8,15 @@ export const updatePreferencesTool = defineTool({
   toolset: 'core',
   access: 'write',
   description:
-    'Patch display or bank sync. Use widgetId, instanceId and configurable options from get_preferences for partial config edits. Set widget.config.moveToTop to true to move it to the top left once. forceIncludeScheduled overrides individual planned and recurring toggles except on Spending pace. Returns updated preferences.',
+    'Patch display or bank sync. Edit one widget per call with widget or addWidget, using ids, options, widgetTypes and layoutRules from get_preferences. forceIncludeScheduled overrides individual planned and recurring toggles except on Spending pace. Returns updated preferences.',
   input: preferenceInput,
   run: async ({ userId, args }) => {
-    const { widget, ...patch } = args;
-    if (!widget && !Object.keys(patch).length) throw new Error('Supply at least one preference to change.');
-    const settings = await patchUserSettings({ userId, patch, widget });
+    const { widget, addWidget, ...patch } = args;
+    if (!widget && !addWidget && !Object.keys(patch).length) {
+      throw new Error('Supply at least one preference to change.');
+    }
+    if (widget && addWidget) throw new Error('Supply widget or addWidget, not both.');
+    const settings = await patchUserSettings({ userId, patch, widget, addWidget });
     return preferencesForMcp({ settings });
   },
 });

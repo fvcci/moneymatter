@@ -219,7 +219,7 @@ const ZodSpikeConfigSchema = z.object({
   spikeMaxCount: z.number().int().min(1).max(20).optional(),
 });
 
-const DASHBOARD_GRID_MAX_ROWS = 1000;
+export const DASHBOARD_GRID_MAX_ROWS = 1000;
 export const DASHBOARD_GRID_POSITION_KEYS = ['x', 'y', 'w', 'h'] as const;
 
 const ZodDashboardWidgetSchema = z

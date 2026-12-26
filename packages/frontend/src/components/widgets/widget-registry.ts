@@ -1,4 +1,9 @@
 import { ensureChunkLoaded } from '@/i18n';
+import {
+  DASHBOARD_WIDGET_TYPES,
+  type DashboardWidgetType,
+  type DashboardWidgetTypeLimits,
+} from '@bt/shared/dashboard/widget-types';
 import type { Component } from 'vue';
 
 import AssetsLiabilitiesSkeleton from './skeletons/assets-liabilities-skeleton.vue';
@@ -27,37 +32,27 @@ interface WidgetConfigOption {
   choices: { value: string; label: string }[];
 }
 
-interface WidgetDefinition {
+interface WidgetDefinition extends DashboardWidgetTypeLimits {
   id: string;
   name: string;
   description: string;
-  /** Grid cells, not pixels. */
-  defaultW: number;
-  defaultH: number;
-  /** Lower below `DEFAULT_WIDGET_MIN_SIZE` only once the widget has a layout for that size. */
-  minW?: number;
-  minH?: number;
   component: () => Promise<{ default: Component }>;
   /** Shown while the widget chunk loads; the widget renders the same one while its data loads. */
   skeleton: Component;
   needsPeriod: boolean;
   configOptions?: WidgetConfigOption[];
-  /** Can be added more than once, each copy with its own config. */
-  multiInstance?: boolean;
 }
 
 export const FIRE_WIDGET_ID = 'fire-progress';
 
-export const DEFAULT_WIDGET_MIN_SIZE = { w: 3, h: 4 };
-
-export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
+// `satisfies` fails the typecheck when a type is missing here or in the shared list.
+const registry = {
   'balance-trend': {
     id: 'balance-trend',
     skeleton: BalanceTrendSkeleton,
     name: 'dashboard.widgets.registry.balanceTrend.name',
     description: 'dashboard.widgets.registry.balanceTrend.description',
-    defaultW: 8,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES['balance-trend'],
     component: () => import('@/components/widgets/balance-trend.vue'),
     needsPeriod: true,
   },
@@ -66,8 +61,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: SpendingPaceSkeleton,
     name: 'dashboard.widgets.registry.spendingPace.name',
     description: 'dashboard.widgets.registry.spendingPace.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES['spending-pace'],
     component: () => import('@/components/widgets/spending-pace-widget/index.vue'),
     needsPeriod: false,
   },
@@ -76,9 +70,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: SpendingCategoriesSkeleton,
     name: 'dashboard.widgets.registry.spendingCategories.name',
     description: 'dashboard.widgets.registry.spendingCategories.description',
-    defaultW: 4,
-    defaultH: 6,
-    minW: 2,
+    ...DASHBOARD_WIDGET_TYPES['spending-categories'],
     component: () => import('@/components/widgets/expenses-structure/index.vue'),
     needsPeriod: true,
   },
@@ -87,20 +79,16 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: TagAnalysisSkeleton,
     name: 'dashboard.widgets.registry.tagAnalysis.name',
     description: 'dashboard.widgets.registry.tagAnalysis.description',
-    defaultW: 4,
-    defaultH: 6,
-    minW: 2,
+    ...DASHBOARD_WIDGET_TYPES['tag-analysis'],
     component: () => import('@/components/widgets/tag-analysis/index.vue'),
     needsPeriod: true,
-    multiInstance: true,
   },
   'latest-records': {
     id: 'latest-records',
     skeleton: LatestRecordsSkeleton,
     name: 'dashboard.widgets.registry.latestRecords.name',
     description: 'dashboard.widgets.registry.latestRecords.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES['latest-records'],
     component: () => import('@/components/widgets/latest-records.vue'),
     needsPeriod: false,
   },
@@ -109,8 +97,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: CategorySpendingTrackerSkeleton,
     name: 'dashboard.widgets.registry.categoryTracker.name',
     description: 'dashboard.widgets.registry.categoryTracker.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES['category-spending-tracker'],
     component: () => import('@/components/widgets/category-spending-tracker/index.vue'),
     needsPeriod: true,
   },
@@ -119,8 +106,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: CashFlowSkeleton,
     name: 'dashboard.widgets.registry.cashFlow.name',
     description: 'dashboard.widgets.registry.cashFlow.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES['cash-flow'],
     component: () => import('@/components/widgets/cash-flow-widget/index.vue'),
     needsPeriod: true,
   },
@@ -129,8 +115,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: TaxesSkeleton,
     name: 'dashboard.widgets.registry.taxes.name',
     description: 'dashboard.widgets.registry.taxes.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES.taxes,
     component: () => import('@/components/widgets/taxes-widget/index.vue'),
     needsPeriod: false,
   },
@@ -139,8 +124,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: NetWorthSkeleton,
     name: 'dashboard.widgets.registry.netWorth.name',
     description: 'dashboard.widgets.registry.netWorth.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES['net-worth'],
     component: () => import('@/components/widgets/net-worth-widget/index.vue'),
     needsPeriod: true,
   },
@@ -149,8 +133,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: CashAccountsSkeleton,
     name: 'dashboard.widgets.registry.cashAccounts.name',
     description: 'dashboard.widgets.registry.cashAccounts.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES['cash-accounts'],
     component: () => import('@/components/widgets/cash-accounts-widget/index.vue'),
     needsPeriod: false,
   },
@@ -159,8 +142,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: AssetsLiabilitiesSkeleton,
     name: 'dashboard.widgets.registry.assetsLiabilities.name',
     description: 'dashboard.widgets.registry.assetsLiabilities.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES['assets-liabilities'],
     component: () => import('@/components/widgets/assets-liabilities-widget/index.vue'),
     needsPeriod: false,
   },
@@ -169,8 +151,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: CreditUtilizationSkeleton,
     name: 'dashboard.widgets.registry.creditUtilization.name',
     description: 'dashboard.widgets.registry.creditUtilization.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES['credit-utilization'],
     component: () => import('@/components/widgets/credit-utilization-widget.vue'),
     needsPeriod: false,
   },
@@ -179,8 +160,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: PlannedOverviewSkeleton,
     name: 'dashboard.widgets.registry.plannedOverview.name',
     description: 'dashboard.widgets.registry.plannedOverview.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES['planned-overview'],
     component: () => import('@/components/widgets/planned-overview.vue'),
     needsPeriod: false,
   },
@@ -189,8 +169,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: SubscriptionsOverviewSkeleton,
     name: 'dashboard.widgets.registry.subscriptions.name',
     description: 'dashboard.widgets.registry.subscriptions.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES['subscriptions-overview'],
     component: () => import('@/components/widgets/subscriptions-overview.vue'),
     needsPeriod: false,
   },
@@ -199,8 +178,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: BudgetSkeleton,
     name: 'dashboard.widgets.registry.budget.name',
     description: 'dashboard.widgets.registry.budget.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES.budget,
     // The line rows reuse budget page components, whose copy lives outside the dashboard chunk.
     component: () =>
       Promise.all([import('@/components/widgets/budget-widget.vue'), ensureChunkLoaded('pages/budget-plans')]).then(
@@ -213,8 +191,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: TrackersSkeleton,
     name: 'dashboard.widgets.registry.trackers.name',
     description: 'dashboard.widgets.registry.trackers.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES.trackers,
     component: () => import('@/components/widgets/trackers-widget/index.vue'),
     needsPeriod: false,
   },
@@ -223,8 +200,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: GoalsSkeleton,
     name: 'dashboard.widgets.registry.goals.name',
     description: 'dashboard.widgets.registry.goals.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES.goals,
     // Status and timing copy comes from the goals page chunk.
     component: () =>
       Promise.all([import('@/components/widgets/goals-widget/index.vue'), ensureChunkLoaded('pages/goals')]).then(
@@ -237,8 +213,7 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
     skeleton: FireProgressSkeleton,
     name: 'dashboard.widgets.registry.fireProgress.name',
     description: 'dashboard.widgets.registry.fireProgress.description',
-    defaultW: 4,
-    defaultH: 6,
+    ...DASHBOARD_WIDGET_TYPES[FIRE_WIDGET_ID],
     component: () => import('@/components/widgets/fire-progress-widget/index.vue'),
     needsPeriod: false,
     configOptions: [
@@ -253,6 +228,9 @@ export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = {
       },
     ],
   },
-};
+} satisfies Record<DashboardWidgetType, WidgetDefinition>;
 
+export const WIDGET_REGISTRY: Record<string, WidgetDefinition> = registry;
+
+export { DEFAULT_WIDGET_MIN_SIZE } from '@bt/shared/dashboard/widget-types';
 export { DEFAULT_DASHBOARD_LAYOUT } from '@bt/shared/types';

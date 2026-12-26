@@ -1,6 +1,5 @@
-import { compactUpward, placeWidgets, resizeWidget, sortByPosition } from '@bt/shared/dashboard/place-widgets';
+import { compactUpward, placeWidgets } from '@bt/shared/dashboard/place-widgets';
 import {
-  DEFAULT_DASHBOARD_LAYOUT,
   assignDashboardWidgetIds,
   FIRE_HISTORY_BASELINE_MONTH,
   FIRE_HISTORY_MAX_ENTRIES,
@@ -15,6 +14,7 @@ import isEqual from 'lodash/isEqual';
 import omit from 'lodash/omit';
 
 import { withTransaction } from '../common/with-transaction';
+import { type DashboardWidgetEdits, editDashboardWidgets } from './edit-dashboard-widgets';
 import { getOrCreateUserSettings } from './get-or-create-user-settings';
 import { type RedactedSettingsSchema, redactKeyMaterial } from './redact-key-material';
 import { mergeIntoStoredSettings, stripServiceOwnedSlices } from './service-owned-slices';
@@ -58,13 +58,13 @@ export const patchUserSettings = withTransaction(
     userId,
     patch,
     widget,
+    addWidget,
     expectedProjectionPlans,
   }: {
     userId: number;
     patch: SettingsPatchSchema;
-    widget?: { widgetId: string; instanceId: string; config: Record<string, unknown> };
     expectedProjectionPlans?: SettingsPatchSchema['projectionPlans'];
-  }): Promise<RedactedSettingsSchema> => {
+  } & DashboardWidgetEdits): Promise<RedactedSettingsSchema> => {
     const safePatch = stripServiceOwnedSlices({ settings: patch });
 
     if (safePatch.timezone !== undefined) {
@@ -94,33 +94,13 @@ export const patchUserSettings = withTransaction(
       merged.dashboard.widgets = compactUpward({ widgets: placeWidgets({ widgets }) });
     }
 
-    // Widget arrays replace the entire layout. Merge into the instance under the row lock so
-    // an assistant editing one chart cannot overwrite another change made since its last read.
-    if (widget) {
-      const widgets: NonNullable<SettingsSchema['dashboard']>['widgets'] = merged.dashboard?.widgets?.length
-        ? merged.dashboard.widgets
-        : DEFAULT_DASHBOARD_LAYOUT;
-      const target = widgets.find((w) => w.id === widget.instanceId && w.widgetId === widget.widgetId);
-      if (!target) throw new ValidationError({ message: 'Widget instance is not on this dashboard.' });
-
-      // A move is a one-time command. Never persist it as a preference that could undo a drag.
-      const { moveToTop, ...config } = widget.config;
-      const updated = widgets.map((item) =>
-        item === target && Object.keys(config).length ? { ...item, config: { ...item.config, ...config } } : item,
-      );
-      if (moveToTop === true) {
-        const placed = placeWidgets({ widgets: assignDashboardWidgetIds({ widgets: updated }) });
-        const { w, h } = placed.find((item) => item.id === target.id)!;
-        const moved = resizeWidget({
-          widgets: placed,
-          id: widget.instanceId,
-          rect: { x: 0, y: 0, w, h },
-          stackUpward: !merged.dashboard?.freePlacement,
-        });
-        merged.dashboard = { ...merged.dashboard, widgets: sortByPosition({ widgets: moved }) };
-      } else {
-        merged.dashboard = { ...merged.dashboard, widgets: updated };
-      }
+    // Widget arrays replace the entire layout. Edit the instance under the row lock so an
+    // assistant changing one widget cannot overwrite another change made since its last read.
+    if (widget || addWidget) {
+      merged.dashboard = {
+        ...merged.dashboard,
+        widgets: editDashboardWidgets({ dashboard: merged.dashboard, widget, addWidget }),
+      };
     }
 
     const fireHistory = safePatch.fire ? recordFireHistory({ stored: existing.settings, merged }) : merged.fireHistory;
