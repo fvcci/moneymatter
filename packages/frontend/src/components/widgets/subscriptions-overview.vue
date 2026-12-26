@@ -268,10 +268,7 @@ function payPeriod({ subscription }: { subscription: SubscriptionListItem }) {
                 class: 'text-muted-foreground',
               })
             "
-            :to="{
-              name: ROUTES_NAMES.plannedSubscriptions,
-              query: isIncomeOnly ? { tab: TRANSACTION_TYPES.income } : undefined,
-            }"
+            :to="{ name: ROUTES_NAMES.plannedSubscriptions }"
             :aria-label="$t('common.actions.viewAll')"
           >
             <ArrowUpRightIcon class="size-4" />
@@ -390,7 +387,6 @@ function payPeriod({ subscription }: { subscription: SubscriptionListItem }) {
               :to="{
                 name: ROUTES_NAMES.plannedSubscriptionDetails,
                 params: { id: sub.id },
-                query: sub.transactionType === TRANSACTION_TYPES.income ? { tab: TRANSACTION_TYPES.income } : undefined,
               }"
               class="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium after:absolute after:inset-0"
             >

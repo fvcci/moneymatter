@@ -7,6 +7,9 @@
       "notFound": "Recurring transaction not found",
       "notFoundDescription": "This recurring transaction may have been deleted or you may not have access to it.",
       "title": "Recurring transactions",
+      "description": "Track subscriptions, bills, installments and income",
+      "addSubscription": "Add recurring transaction",
+      "addSubscriptionShort": "Add",
       "backToList": "Back to recurring transactions",
       "createTitle": "Create recurring transaction",
       "typeSubscription": "Subscription",
@@ -222,10 +225,8 @@
       "linkSuccess": "Transactions linked successfully",
       "linkError": "Failed to link transactions",
       "emptyState": {
-        "title": "No recurring expenses",
-        "description": "Add a subscription, bill or installment to track upcoming expenses.",
-        "incomeTitle": "No recurring income",
-        "incomeDescription": "Add a paycheck or another regular deposit."
+        "title": "No recurring transactions yet",
+        "description": "Add a subscription, bill, installment or paycheck to start tracking it."
       },
       "sort": {
         "label": "Sort",
@@ -258,6 +259,7 @@
         "monthlyCost": "~{amount}/mo",
         "incomeLabel": "Expected income",
         "monthlyIncome": "~{amount}/mo",
+        "acrossIncome": "across {count} active income payment | across {count} active income payments",
         "percentOfIncome": "{percent}% of avg income",
         "projectedPerYearLabel": "Projected / yr",
         "activeCountLabel": "Active",
@@ -413,10 +415,7 @@
           "notesEmpty": "None",
           "tagsMore": "+{count} more"
         }
-      },
-      "expenses": "Expenses",
-      "addIncome": "Add income",
-      "addExpense": "Add expense"
+      }
     }
   }
 }

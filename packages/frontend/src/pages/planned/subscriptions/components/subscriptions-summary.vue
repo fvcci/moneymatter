@@ -5,7 +5,7 @@ import { useFormatCurrency } from '@/composable/formatters';
 import { useCurrencyNotConnectedNotification } from '@/composable/use-currency-not-connected-notification';
 import { isApiErrorWithCode } from '@/js/errors';
 import { cn } from '@/lib/utils';
-import { API_ERROR_CODES, SUBSCRIPTION_TYPES, TRANSACTION_TYPES } from '@bt/shared/types';
+import { API_ERROR_CODES, SUBSCRIPTION_TYPES } from '@bt/shared/types';
 import { useQuery } from '@tanstack/vue-query';
 import { ArrowDownRightIcon, ArrowUpRightIcon } from '@lucide/vue';
 import { computed } from 'vue';
@@ -14,7 +14,6 @@ import { useI18n } from 'vue-i18n';
 import { ALL_TYPES_FILTER, type SubscriptionTypeFilter, getPercentOfIncomeColorClass } from '../utils';
 
 const props = defineProps<{
-  transactionType: TRANSACTION_TYPES;
   activeFilter: SubscriptionTypeFilter;
 }>();
 
@@ -33,7 +32,6 @@ const TYPE_LABEL_KEY: Record<SUBSCRIPTION_TYPES, string> = {
   [SUBSCRIPTION_TYPES.installment]: 'planned.subscriptions.summary.filterInstallments',
 };
 
-const isExpense = computed(() => props.transactionType === TRANSACTION_TYPES.expense);
 const isUnfiltered = computed(() => props.activeFilter === ALL_TYPES_FILTER);
 
 const queryKey = computed(() => [...VUE_QUERY_CACHE_KEYS.subscriptionsSummary, props.activeFilter]);
@@ -41,12 +39,14 @@ const queryKey = computed(() => [...VUE_QUERY_CACHE_KEYS.subscriptionsSummary, p
 const {
   data: summary,
   isLoading,
+  isPlaceholderData,
   isError,
   error,
 } = useQuery({
   queryFn: () => loadSubscriptionsSummary({ type: isUnfiltered.value ? undefined : props.activeFilter }),
   queryKey,
   staleTime: Infinity,
+  placeholderData: (previousData) => previousData,
 });
 
 useCurrencyNotConnectedNotification({ error });
@@ -63,7 +63,7 @@ const typeSummaries = Object.values(SUBSCRIPTION_TYPES).map((type) => ({
     queryFn: () => loadSubscriptionsSummary({ type }),
     queryKey: [...VUE_QUERY_CACHE_KEYS.subscriptionsSummary, 'by-type', type],
     staleTime: Infinity,
-    enabled: computed(() => isExpense.value && isUnfiltered.value),
+    enabled: isUnfiltered,
   }),
 }));
 
@@ -91,13 +91,17 @@ const distributionSegments = computed(() => {
     }));
 });
 
-const activeCount = computed(() => summary.value?.activeCount[props.transactionType] ?? 0);
+const hasExpenses = computed(() => (summary.value?.activeCount.expense ?? 0) > 0);
 
-const showDistribution = computed(() => isUnfiltered.value && isExpense.value && distributionSegments.value.length > 0);
+const showDistribution = computed(
+  () => isUnfiltered.value && hasExpenses.value && distributionSegments.value.length > 0,
+);
 
+// Income-only users still get a hero figure: their monthly income takes the primary
+// slot, which also makes the income footer row redundant.
 const hero = computed(() => {
   if (!summary.value) return null;
-  if (isExpense.value) {
+  if (hasExpenses.value) {
     return {
       isExpense: true,
       label: t('planned.subscriptions.summary.spendingLabel'),
@@ -115,7 +119,7 @@ const hero = computed(() => {
   };
 });
 
-const percentOfIncome = computed(() => (isExpense.value ? (summary.value?.percentOfIncome ?? null) : null));
+const percentOfIncome = computed(() => (hasExpenses.value ? (summary.value?.percentOfIncome ?? null) : null));
 
 const percentOfIncomeClass = computed(() =>
   getPercentOfIncomeColorClass({ percent: percentOfIncome.value, type: props.activeFilter }),
@@ -125,7 +129,7 @@ const stats = computed(() => {
   if (!summary.value) return [];
   const result = [];
 
-  if (isExpense.value) {
+  if (hasExpenses.value) {
     result.push({
       key: 'yearly',
       label: t('planned.subscriptions.summary.projectedPerYearLabel'),
@@ -136,11 +140,18 @@ const stats = computed(() => {
   result.push({
     key: 'active',
     label: t('planned.subscriptions.summary.activeCountLabel'),
-    value: String(activeCount.value),
+    value: String(summary.value.activeCount.expense + summary.value.activeCount.income),
   });
 
   return result;
 });
+
+const hasAnyActive = computed(() => {
+  if (!summary.value) return false;
+  return summary.value.activeCount.expense > 0 || summary.value.activeCount.income > 0;
+});
+
+const showIncomeFooter = computed(() => hasExpenses.value && (summary.value?.activeCount.income ?? 0) > 0);
 </script>
 
 <template>
@@ -161,7 +172,15 @@ const stats = computed(() => {
   </div>
 
   <!-- Summary content -->
-  <div v-else-if="summary && activeCount" class="bg-card border-border @container overflow-hidden rounded-lg border">
+  <div
+    v-else-if="summary && hasAnyActive"
+    :class="
+      cn(
+        'bg-card border-border @container overflow-hidden rounded-lg border transition-opacity',
+        isPlaceholderData && 'opacity-50',
+      )
+    "
+  >
     <div v-if="hero" class="flex flex-col gap-5 px-3 py-3 @sm:p-4 @2xl:flex-row @2xl:items-center @2xl:gap-0">
       <div class="min-w-0 flex-1 @2xl:pr-6">
         <p class="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">
@@ -228,6 +247,33 @@ const stats = computed(() => {
           <div class="mt-1 truncate text-base font-semibold tracking-tight tabular-nums">{{ stat.value }}</div>
         </div>
       </div>
+    </div>
+
+    <div
+      v-if="showIncomeFooter"
+      class="border-border flex flex-wrap items-center gap-x-2 gap-y-1 border-t px-3 py-2 text-xs @sm:px-4"
+    >
+      <span class="bg-app-income-color/15 text-app-income-color flex size-4 items-center justify-center rounded-full">
+        <ArrowUpRightIcon class="size-3" />
+      </span>
+      <span class="text-muted-foreground">{{ $t('planned.subscriptions.summary.incomeLabel') }}</span>
+      <span class="text-app-income-color font-medium tabular-nums">
+        {{
+          $t('planned.subscriptions.summary.monthlyIncome', {
+            amount: formatBaseCurrency(summary.expectedMonthlyIncome),
+          })
+        }}
+      </span>
+      <span class="text-muted-foreground">
+        &middot;
+        {{
+          $t(
+            'planned.subscriptions.summary.acrossIncome',
+            { count: summary.activeCount.income },
+            summary.activeCount.income,
+          )
+        }}
+      </span>
     </div>
   </div>
 </template>

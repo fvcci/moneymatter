@@ -109,10 +109,6 @@ const {
 });
 
 const isIncome = computed(() => subscription.value?.transactionType === TRANSACTION_TYPES.income);
-const listRoute = computed(() => ({
-  name: ROUTES_NAMES.plannedSubscriptions,
-  query: { tab: isIncome.value ? TRANSACTION_TYPES.income : route.query.tab, type: route.query.type },
-}));
 const isNotFound = computed(() => isError.value && isNotFoundError(error.value));
 
 watch(
@@ -120,7 +116,7 @@ watch(
   (errored) => {
     if (!errored || isNotFound.value) return;
     addErrorNotification(t('errors.api.unexpectedError'));
-    router.replace(listRoute.value);
+    router.replace({ name: ROUTES_NAMES.plannedSubscriptions });
   },
   { immediate: true },
 );
@@ -158,7 +154,7 @@ const handleDelete = async () => {
   try {
     await deleteSubscription({ id: subscriptionId.value });
     addSuccessNotification(t('planned.subscriptions.deleteSuccess'));
-    await router.push(listRoute.value);
+    await router.push({ name: ROUTES_NAMES.plannedSubscriptions });
     invalidateSubscriptionQueries();
   } catch {
     addErrorNotification(t('planned.subscriptions.deleteError'));
@@ -509,7 +505,7 @@ async function openTransaction({ transactionId }: { transactionId: string }) {
     :title="t('planned.subscriptions.notFound')"
     :description="t('planned.subscriptions.notFoundDescription')"
     :link-label="t('planned.subscriptions.backToList')"
-    :link-to="listRoute"
+    :link-to="{ name: ROUTES_NAMES.plannedSubscriptions }"
   />
 
   <!-- Loading -->

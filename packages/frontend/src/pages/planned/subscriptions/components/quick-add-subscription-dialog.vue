@@ -188,11 +188,7 @@ const { mutate: submit, isPending } = useMutation({
     // its `created` listener still needs (e.g. a pending candidate id).
     emit('created', created);
     isOpen.value = false;
-    router.push({
-      name: ROUTES_NAMES.plannedSubscriptionDetails,
-      params: { id: created.id },
-      query: created.transactionType === TRANSACTION_TYPES.income ? { tab: TRANSACTION_TYPES.income } : undefined,
-    });
+    router.push({ name: ROUTES_NAMES.plannedSubscriptionDetails, params: { id: created.id } });
   },
   onError: (error) => {
     formError.value =

@@ -707,7 +707,6 @@ const openDetails = async ({ item }: { item: CalendarItem }) => {
     router.push({
       name: ROUTES_NAMES.plannedSubscriptionDetails,
       params: { id: item.subscriptionId },
-      query: item.transactionType === TRANSACTION_TYPES.income ? { tab: TRANSACTION_TYPES.income } : undefined,
     });
     return;
   }
