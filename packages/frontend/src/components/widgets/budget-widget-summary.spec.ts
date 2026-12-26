@@ -24,6 +24,7 @@ import { defineComponent, nextTick, reactive, ref } from 'vue';
 import { createI18n } from 'vue-i18n';
 
 import { everydayPace, periodDaysLeft, summarizeBudget } from './budget-widget-summary';
+import type { DashboardWidgetSize } from './dashboard-widget-context';
 
 const NOW = new Date(2030, 5, 20, 12);
 
@@ -477,14 +478,18 @@ describe('components/widgets/budget-widget', () => {
   const renderWidget = async ({
     config,
     locale = 'en',
-  }: { config?: Record<string, unknown>; locale?: 'en' | 'uk' } = {}) => {
+    size = null,
+  }: { config?: Record<string, unknown>; locale?: 'en' | 'uk'; size?: DashboardWidgetSize | null } = {}) => {
     const { default: BudgetWidget } = await import('./budget-widget.vue');
     // Dates follow the app's own i18n instance.
     i18n.global.locale.value = locale;
     return mount(BudgetWidget, {
       attachTo: document.body,
       global: {
-        provide: config ? { 'dashboard-widget-config': ref({ id: 'budget', widgetId: 'budget', config }) } : undefined,
+        provide: {
+          'dashboard-widget-size': ref(size),
+          ...(config && { 'dashboard-widget-config': ref({ id: 'budget', widgetId: 'budget', config }) }),
+        },
         plugins: [
           createTestingPinia({ createSpy: vi.fn }),
           [VueQueryPlugin, { queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }],
@@ -507,15 +512,17 @@ describe('components/widgets/budget-widget', () => {
     scheduled = async () => ({ items: [], outflowsByLine: [{ lineId: 'a', amount: -80 }] }) as never,
     config,
     locale,
+    size,
   }: {
     lines?: BudgetPlanPeriodViewLine[];
     scheduled?: () => Promise<BudgetPlanScheduled>;
     config?: Record<string, unknown>;
     locale?: 'en' | 'uk';
+    size?: DashboardWidgetSize | null;
   } = {}) => {
     vi.mocked(loadBudgetPlanPeriodView).mockResolvedValue({ period, lines, groups: [] } as never);
     vi.mocked(loadBudgetPlanScheduled).mockImplementation(scheduled);
-    const wrapper = await renderWidget({ config, locale });
+    const wrapper = await renderWidget({ config, locale, size });
     // Each query starts once the one before it gives an ID.
     await vi.waitFor(() => expect(loadBudgetPlanScheduled).toHaveBeenCalled());
     await flushPromises();
@@ -640,6 +647,7 @@ describe('components/widgets/budget-widget', () => {
     expect(second.pace.get('svg').html()).toBe(drawing);
   });
 
+  const GRID_SIZE = { w: 4, h: 7 };
   const goalLine = ({
     name,
     available,
@@ -820,19 +828,70 @@ describe('components/widgets/budget-widget', () => {
     { available: [-300, 50], standard: null, narrow: '1 more' },
     { available: [-300, -50, -10, 5], standard: '1 more over', narrow: '2 more over' },
     { available: [-300], standard: null, narrow: null },
-  ])('counts the goals each width leaves to the details ($available)', async ({ available, standard, narrow }) => {
+  ])('counts the goals each grid width leaves to the details ($available)', async ({ available, standard, narrow }) => {
     const { wrapper } = await mountWidget({
       lines: [groceries, ...available.map((amount, index) => goalLine({ name: `Goal ${index}`, available: amount }))],
+      size: GRID_SIZE,
     });
     const label = ({ id }: { id: string }) => wrapper.find(`[data-testid="budget-widget-more-${id}"]`);
-    const goals = wrapper.findAll('[data-testid="budget-widget-goal"]');
 
     expect(label({ id: 'standard' }).exists() ? label({ id: 'standard' }).text() : null).toBe(standard);
     expect(label({ id: 'narrow' }).exists() ? label({ id: 'narrow' }).text() : null).toBe(narrow);
-    // Only the second goal and the counts depend on the width.
-    expect(goals.map((goal) => goal.classes().includes('md:@max-[14rem]/budget:hidden'))).toEqual(
-      available.slice(0, 2).map((_, index) => index > 0),
-    );
+  });
+
+  test.each([390, 720, 1440])('takes its layout from the grid, not from a %ipx viewport', async (viewport) => {
+    vi.stubGlobal('innerWidth', viewport);
+    const lines = [
+      groceries,
+      ...[-300, -50, -10].map((available, index) => goalLine({ name: `Goal ${index}`, available })),
+    ];
+    const layoutOf = async ({ size }: { size: DashboardWidgetSize | null }) => {
+      const { wrapper, pace } = await mountWidget({ lines, size });
+      const summary = wrapper.get('[data-testid="budget-widget-summary"]');
+      const layout = {
+        chart: pace
+          .get('[role="slider"]')
+          .classes()
+          .filter((name) => /^h-/.test(name)),
+        gaps: summary.classes().filter((name) => /gap-y-/.test(name)),
+        narrowHidden: wrapper
+          .findAll('[data-testid="budget-widget-goal"]')
+          .map((goal) => goal.classes().includes('@max-[260px]/budget:hidden')),
+        labels: wrapper.findAll('[data-testid^="budget-widget-more-"]').map((item) => item.text()),
+      };
+      expect(summary.html()).not.toMatch(/\b(max-)?(sm|md|lg):/);
+      wrapper.unmount();
+      return layout;
+    };
+
+    expect(await layoutOf({ size: GRID_SIZE })).toEqual({
+      chart: ['h-6'],
+      gaps: ['gap-y-1', '@min-[14rem]/budget:gap-y-1.5'],
+      narrowHidden: [false, true],
+      labels: ['1 more over', '2 more over'],
+    });
+    expect(await layoutOf({ size: null })).toEqual({
+      chart: ['h-12'],
+      gaps: ['gap-y-3'],
+      narrowHidden: [false, false],
+      labels: ['1 more over'],
+    });
+  });
+
+  test('lets a very large headline amount move below the ring, then break instead of being cut off', async () => {
+    const { wrapper } = await mountWidget({
+      lines: [{ ...groceries, assigned: 123_456_789_012.34, activity: 0, available: 123_456_789_012.34 }],
+      size: GRID_SIZE,
+    });
+    const headline = wrapper.get('[data-testid="budget-widget-headline"]');
+
+    expect(headline.get('p').text()).toBe('$123,456,788,932.34');
+    expect(headline.element.parentElement!.classList).toContain('flex-wrap');
+    expect(headline.classes()).toContain('max-w-full');
+    // `min-w-0` or `wrap-anywhere` would let it shrink beside the ring instead of moving below.
+    expect(headline.classes()).not.toContain('min-w-0');
+    expect(headline.get('p').classes()).toContain('wrap-break-word');
+    expect(headline.get('p').classes()).not.toContain('wrap-anywhere');
   });
 
   test('puts the largest shortfalls first and counts the goals it leaves to the details', async () => {

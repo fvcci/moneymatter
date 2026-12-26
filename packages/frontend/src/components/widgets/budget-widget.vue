@@ -60,7 +60,7 @@ const { format: formatLocal, formatDay, locale } = useDateLocale();
 const budgetToday = useBudgetToday();
 const { rowBars } = useGridDisplayOptions();
 const { addErrorNotification } = useNotificationCenter();
-const { isShort } = useDashboardWidgetSize();
+const { isGrid, isShort } = useDashboardWidgetSize();
 
 const widgetConfigRef = inject<Ref<DashboardWidgetConfig> | null>('dashboard-widget-config', null);
 const saveWidgetConfig =
@@ -235,16 +235,20 @@ const hiddenGoalsLabel = ({ shown }: { shown: number }) => {
     ? { isOver: true, text: t('dashboard.widgets.budget.annual.moreOver', { count: hiddenOver }) }
     : { isOver: false, text: t('dashboard.widgets.budget.annual.more', { count: hidden }) };
 };
-/** A narrow desktop column shows one goal, so its count starts after the first. Container styles pick which label is visible. */
-const hiddenGoalsLabels = computed(() =>
-  [
-    { id: 'standard', shown: MAX_SUMMARY_GOALS, class: 'md:@max-[14rem]/budget:hidden' },
-    { id: 'narrow', shown: 1, class: 'hidden md:@max-[14rem]/budget:block' },
-  ].flatMap(({ shown, ...option }) => {
+const NARROW_GRID_HIDDEN_CLASS = '@max-[260px]/budget:hidden';
+/** A narrow grid column shows one goal, so its count starts after the first. Container styles pick which label is visible. */
+const hiddenGoalsLabels = computed(() => {
+  const options = isGrid.value
+    ? [
+        { id: 'standard', shown: MAX_SUMMARY_GOALS, class: NARROW_GRID_HIDDEN_CLASS },
+        { id: 'narrow', shown: 1, class: 'hidden @max-[260px]/budget:block' },
+      ]
+    : [{ id: 'standard', shown: MAX_SUMMARY_GOALS, class: '' }];
+  return options.flatMap(({ shown, ...option }) => {
     const label = hiddenGoalsLabel({ shown });
     return label ? [{ ...option, ...label }] : [];
-  }),
-);
+  });
+});
 
 const periodLabel = computed(() =>
   view.value ? formatPeriodShortLabel({ ...view.value.period, locale: locale.value }) : '',
@@ -646,10 +650,15 @@ useResizeObserver(scrollRef, () => measure());
       viewport-class="@container/budget px-2 md:overscroll-contain-if-scrollable"
     >
       <div
-        class="grid grid-cols-1 gap-x-8 gap-y-3 md:gap-y-1 md:@min-[14rem]/budget:gap-y-1.5 @md/budget:grid-cols-2"
+        :class="
+          cn(
+            'grid grid-cols-1 gap-x-8 @md/budget:grid-cols-2',
+            isGrid ? 'gap-y-1 @min-[14rem]/budget:gap-y-1.5' : 'gap-y-3',
+          )
+        "
         data-testid="budget-widget-summary"
       >
-        <div class="grid grid-cols-1 content-start gap-3 md:gap-1 md:@min-[14rem]/budget:gap-1.5">
+        <div :class="cn('grid grid-cols-1 content-start', isGrid ? 'gap-1 @min-[14rem]/budget:gap-1.5' : 'gap-3')">
           <div>
             <div
               v-if="summary.isSplit || (summary.everyday.overCount > 0 && !isAnnualOnly)"
@@ -723,12 +732,12 @@ useResizeObserver(scrollRef, () => measure());
                   <span class="text-xs leading-tight font-bold tabular-nums">{{ Math.round(spentPercent) }}%</span>
                 </div>
               </div>
-              <!-- No `min-w-0`: an amount too wide to sit beside the ring moves below it. -->
-              <div class="flex-1 basis-24">
+              <!-- No `min-w-0`: an amount too wide to sit beside the ring moves below it, and breaks only if a full row is too narrow. -->
+              <div class="max-w-full flex-1 basis-24" data-testid="budget-widget-headline">
                 <p
                   :class="
                     cn(
-                      'text-xl leading-tight font-bold tracking-tight tabular-nums @min-[14rem]/budget:text-2xl',
+                      'text-xl leading-tight font-bold tracking-tight wrap-break-word tabular-nums @min-[14rem]/budget:text-2xl',
                       isOver && 'text-app-expense-color',
                       isAhead && 'text-warning-text',
                     )
@@ -800,7 +809,12 @@ useResizeObserver(scrollRef, () => measure());
                   :aria-valuetext="
                     $t('dashboard.widgets.budget.pace.chartValue', { date: paceDay.date, amount: paceDay.amount })
                   "
-                  class="focus-visible:ring-ring/25 relative h-6 min-w-0 flex-1 touch-pan-y rounded-md focus-visible:ring-[3px] focus-visible:outline-none max-md:h-12"
+                  :class="
+                    cn(
+                      'focus-visible:ring-ring/25 relative min-w-0 flex-1 touch-pan-y rounded-md focus-visible:ring-[3px] focus-visible:outline-none',
+                      isGrid ? 'h-6' : 'h-12',
+                    )
+                  "
                   @keydown="onPaceKeydown"
                   @pointerdown="onPacePointer"
                   @pointermove="onPacePointer"
@@ -862,7 +876,7 @@ useResizeObserver(scrollRef, () => measure());
           </section>
         </div>
 
-        <div class="grid grid-cols-1 content-start gap-3 md:gap-1 md:@min-[14rem]/budget:gap-1.5">
+        <div :class="cn('grid grid-cols-1 content-start', isGrid ? 'gap-1 @min-[14rem]/budget:gap-1.5' : 'gap-3')">
           <section v-if="summary.annual.length" class="grid grid-cols-1 gap-0.5" data-testid="budget-widget-annual">
             <div class="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
               <h4 class="font-medium">{{ $t('dashboard.widgets.budget.annual.title') }}</h4>
@@ -878,7 +892,7 @@ useResizeObserver(scrollRef, () => measure());
             <div
               v-for="(goal, index) in summaryGoals"
               :key="goal.line.lineId"
-              :class="index > 0 && 'md:@max-[14rem]/budget:hidden'"
+              :class="isGrid && index > 0 && NARROW_GRID_HIDDEN_CLASS"
               data-testid="budget-widget-goal"
             >
               <div class="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">

@@ -28,10 +28,12 @@ const NARROW_MAX_COLS = 2;
 export function useDashboardWidgetSize() {
   const size = inject<Ref<DashboardWidgetSize | null>>('dashboard-widget-size', ref(null));
 
+  /** False when stacked: the widget then grows with its content instead of filling a fixed height. */
+  const isGrid = computed(() => !!size.value);
   const isShort = computed(() => !!size.value && size.value.h <= SHORT_MAX_ROWS);
   const isNarrow = computed(() => !!size.value && size.value.w <= NARROW_MAX_COLS);
 
-  return { isShort, isNarrow, isCompact: computed(() => isShort.value || isNarrow.value) };
+  return { isGrid, isShort, isNarrow, isCompact: computed(() => isShort.value || isNarrow.value) };
 }
 
 /** Dashboard-only context a widget's settings menu reads; empty when the widget renders elsewhere. */
