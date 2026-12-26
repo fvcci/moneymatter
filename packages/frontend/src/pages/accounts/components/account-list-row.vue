@@ -31,7 +31,6 @@
           </DesktopOnlyTooltip>
         </div>
         <div class="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1 text-xs">
-          <span v-if="providerNameKey" class="shrink-0">{{ $t(providerNameKey) }} ·</span>
           <template v-if="subtitle">
             <span class="truncate">{{ subtitle }}</span>
           </template>
@@ -70,7 +69,6 @@
 
 <script setup lang="ts">
 import { ACCOUNT_CATEGORIES_TRANSLATION_KEYS } from '@/common/const/account-categories-verbose';
-import { METAINFO_FROM_TYPE } from '@/common/const/bank-providers';
 import AccountLogo from '@/components/common/account-logo.vue';
 import CurrencyAmount from '@/components/common/currency-amount.vue';
 import CurrencyIcon from '@/components/common/currency-icon.vue';
@@ -108,12 +106,6 @@ const { isAccountNeedingReauth } = useSyncStatus();
 const category = computed(() => props.categoryOverride ?? props.account.accountCategory);
 
 const categoryLabel = computed(() => t(ACCOUNT_CATEGORIES_TRANSLATION_KEYS[category.value]));
-
-const providerNameKey = computed(() =>
-  props.account.bankDataProviderConnectionId
-    ? METAINFO_FROM_TYPE[props.account.bankProviderType ?? props.account.type]?.nameKey
-    : undefined,
-);
 
 const needsReauth = computed(() => isAccountNeedingReauth(props.account));
 </script>

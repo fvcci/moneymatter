@@ -35,7 +35,6 @@ const WIDGETS: PlacedDashboardWidget[] = [
   { widgetId: 'taxes', id: 'taxes', x: 4, y: 6, w: 4, h: 6 },
 ];
 const SAVED_ORDER = ['balance-trend', 'latest-records', 'budget', 'taxes'];
-const BUDGET_FIRST_ORDER = ['budget', 'balance-trend', 'latest-records', 'taxes'];
 
 const DashboardWidgetSlotStub = defineComponent({
   name: 'DashboardWidgetSlot',
@@ -100,13 +99,27 @@ describe('DashboardGrid widget order', () => {
   it.each([
     { name: 'an upright phone', width: PHONE_WIDTH_PX, viewport: 390 },
     { name: 'a sideways phone', width: LANDSCAPE_PHONE_WIDTH_PX, viewport: 844 },
-  ])('shows the budget first on $name without touching the layout', async ({ width, viewport }) => {
+  ])('keeps the saved order on $name without changing the layout', async ({ width, viewport }) => {
     vi.stubGlobal('innerWidth', viewport);
     const { order, stacked, dashboard } = await mountGrid({ width, touch: true });
 
     expect(stacked()).toBe(true);
-    expect(order()).toEqual(BUDGET_FIRST_ORDER);
+    expect(order()).toEqual(SAVED_ORDER);
     expect(dashboard.layout.value).toMatchObject(WIDGETS);
+    expect(patchAsync).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { width: PHONE_WIDTH_PX, touch: true },
+    { width: NARROW_DESKTOP_WIDTH_PX, touch: false },
+    { width: DESKTOP_WIDTH_PX, touch: false },
+  ])('shows Budget first when saved at the top left at width $width', async ({ width, touch }) => {
+    const widgets = [
+      { widgetId: 'balance-trend', id: 'balance-trend', x: 4, y: 0, w: 8, h: 6 },
+      { widgetId: 'budget', id: 'budget', x: 0, y: 0, w: 4, h: 6 },
+    ];
+    const { order } = await mountGrid({ width, touch, widgets });
+    expect(order()).toEqual(['budget', 'balance-trend']);
     expect(patchAsync).not.toHaveBeenCalled();
   });
 
@@ -138,7 +151,7 @@ describe('DashboardGrid widget order', () => {
     expect(order()).toEqual(SAVED_ORDER);
   });
 
-  it('switches the order when a touch device rotates between the stack and the grid', async () => {
+  it('keeps the order when a touch device rotates between the stack and the grid', async () => {
     const { order } = await mountGrid({ width: PHONE_WIDTH_PX, touch: true });
 
     containerWidth.value = DESKTOP_WIDTH_PX;
@@ -147,7 +160,7 @@ describe('DashboardGrid widget order', () => {
 
     containerWidth.value = PHONE_WIDTH_PX;
     await nextTick();
-    expect(order()).toEqual(BUDGET_FIRST_ORDER);
+    expect(order()).toEqual(SAVED_ORDER);
     expect(patchAsync).not.toHaveBeenCalled();
   });
 

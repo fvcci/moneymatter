@@ -6,7 +6,7 @@ import QuickAddSubscriptionDialog from '@/pages/planned/subscriptions/components
 import { type VueWrapper, mount } from '@vue/test-utils';
 import { parseISO } from 'date-fns';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { nextTick } from 'vue';
+import { nextTick, ref } from 'vue';
 import { createI18n } from 'vue-i18n';
 
 import CashFlowWidget from './index.vue';
@@ -30,7 +30,12 @@ vi.mock('@/components/common/category-exclusions/use-category-exclusions-config'
 });
 vi.mock('@/components/widgets/use-include-planned-config', () => ({
   useWidgetConfigFlag: () => ({ isOn: true }),
-  useScheduledConfig: () => ({ includeRecurring: state.includeRecurring, setIncludeRecurring, isSaving: false }),
+  useScheduledConfig: () => ({
+    includePlanned: ref(false),
+    includeRecurring: ref(state.includeRecurring),
+    setIncludeRecurring,
+    isSaving: false,
+  }),
 }));
 vi.mock('@/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/i18n')>()),

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  budgetFirst,
   compactUpward,
   keepUnchangedWidgets,
   placeWidgets,
@@ -98,28 +97,6 @@ describe('sortByPosition / toStoredWidget', () => {
       { widgetId: 'b', id: 'b', x: 6, y: 0, w: 6, h: 2 },
       { widgetId: 'c', id: 'c', x: 0, y: 2, w: 12, h: 2, config: { k: 'v' } },
     ]);
-  });
-});
-
-describe('budgetFirst', () => {
-  const trend = { widgetId: 'balance-trend', id: 'balance-trend', x: 0, y: 0, w: 8, h: 6 };
-  const budget = { widgetId: 'budget', id: 'budget', x: 0, y: 6, w: 4, h: 6, config: { k: 'v' } };
-  const taxes = { widgetId: 'taxes', id: 'taxes', x: 4, y: 6, w: 4, h: 6 };
-
-  it('moves the budget to the front, keeps the other widgets in order and leaves the input alone', () => {
-    const widgets = [trend, budget, taxes];
-
-    const ordered = budgetFirst({ widgets });
-
-    expect(ordered).toEqual([budget, trend, taxes]);
-    expect(ordered[0]).toBe(budget);
-    expect(widgets).toEqual([trend, budget, taxes]);
-  });
-
-  it('keeps the order when the budget is already first or missing', () => {
-    expect(budgetFirst({ widgets: [budget, trend, taxes] })).toEqual([budget, trend, taxes]);
-    expect(budgetFirst({ widgets: [taxes, trend] })).toEqual([taxes, trend]);
-    expect(budgetFirst({ widgets: [] })).toEqual([]);
   });
 });
 

@@ -109,7 +109,7 @@ export const getDashboardChartTool = defineTool({
       config,
       isForcedGlobally: settings.forceIncludeScheduled === true,
       plannedDefault: true,
-      recurringDefault: chart === 'cash-flow',
+      recurringDefault: false,
     });
     const result = { ...context, from, to, ...flags };
     const query = { userId, timezone, from, to };

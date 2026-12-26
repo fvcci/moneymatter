@@ -8,13 +8,6 @@ export const DASHBOARD_GAP_PX: Record<DashboardDensity, number> = { tight: 4, co
 
 export { clamp, compactUpward, placeWidgets, resizeWidget, sortByPosition } from '@bt/shared/dashboard/place-widgets';
 type Rect = Pick<PlacedDashboardWidget, 'x' | 'y' | 'w' | 'h'>;
-const BUDGET_WIDGET_ID = 'budget';
-
-/** A display order only: positions stay as they are, and a dashboard without the budget keeps its order. */
-export const budgetFirst = <T extends PlacedDashboardWidget>({ widgets }: { widgets: T[] }): T[] => [
-  ...widgets.filter((widget) => widget.widgetId === BUDGET_WIDGET_ID),
-  ...widgets.filter((widget) => widget.widgetId !== BUDGET_WIDGET_ID),
-];
 
 export type ResizeEdge = 'w' | 'e' | 's' | 'sw' | 'se';
 

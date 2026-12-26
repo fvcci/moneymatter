@@ -46,8 +46,7 @@ const { formatBaseCurrency } = useFormatCurrency();
 const { format } = useDateLocale();
 
 const { widgetConfigRef, excludedCategoryIds, persistExcludedCategories } = useCategoryExclusionsConfig();
-// Scheduled money feeds the projection only, which would miss the upcoming bills without recurring payments.
-const { includePlanned, includeRecurring } = useScheduledConfig({ recurringDefault: true });
+const { includePlanned, includeRecurring } = useScheduledConfig();
 
 const { t } = useI18n();
 const { isShort } = useDashboardWidgetSize();
@@ -92,6 +91,7 @@ const pickedMode = ref<string | null>(null);
 
 // While a projection loads the tab stays put, so retrying a failed one doesn't blank the recorded figures.
 const defaultMode = computed<string>((previous) => {
+  if (!includePlanned.value && !includeRecurring.value) return 'recorded';
   if (upcoming.value) return 'projected';
   if (isUpcomingUnavailable.value) return 'recorded';
   return previous ?? 'projected';
@@ -253,7 +253,6 @@ const savingsLineLabel = computed(() => {
       >
         <IncludeScheduledMenuItems
           test-id-prefix="cf"
-          recurring-default
           :planned-tooltip="$t('dashboard.widgets.cashFlow.plannedTooltip')"
           :recurring-tooltip="$t('dashboard.widgets.cashFlow.recurringTooltip')"
         />

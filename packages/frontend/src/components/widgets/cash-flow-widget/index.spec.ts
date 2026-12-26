@@ -4,6 +4,7 @@ import { QueryClient, VueQueryPlugin, onlineManager } from '@tanstack/vue-query'
 import { type VueWrapper, mount } from '@vue/test-utils';
 import { endOfDay, parseISO } from 'date-fns';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ref } from 'vue';
 import { createI18n } from 'vue-i18n';
 
 import CashFlowWidget from './index.vue';
@@ -32,13 +33,9 @@ vi.mock('@/components/common/category-exclusions/use-category-exclusions-config'
   const { ref } = await import('vue');
   return { useCategoryExclusionsConfig: () => ({ excludedCategoryIds: ref([]) }) };
 });
-vi.mock('@/components/widgets/use-include-planned-config', async () => {
-  const { ref } = await import('vue');
-  return {
-    useWidgetConfigFlag: () => ({ isOn: ref(false) }),
-    useScheduledConfig: () => ({ includePlanned: ref(true), includeRecurring: ref(true), isSaving: ref(false) }),
-  };
-});
+vi.mock('@/components/notification-center', () => ({
+  useNotificationCenter: () => ({ addErrorNotification: vi.fn() }),
+}));
 
 type Totals = { income: number; expenses: number };
 type Params = Parameters<typeof getCashFlow>[0];
@@ -50,7 +47,7 @@ const JUNE = { from: parseISO('2026-06-01'), to: endOfDay(parseISO('2026-06-30')
 const JULY = { from: parseISO('2026-07-01'), to: endOfDay(parseISO('2026-07-31')) };
 const AUGUST = { from: parseISO('2026-08-01'), to: endOfDay(parseISO('2026-08-31')) };
 
-const isScheduledCall = ({ includeRecurring }: Params) => !!includeRecurring;
+const isScheduledCall = ({ excludePlanned, includeRecurring }: Params) => !excludePlanned || !!includeRecurring;
 const response = ({ income, expenses }: Totals): GetCashFlowResponse => {
   const totals = { income, expenses, netFlow: income - expenses };
   const periods = ['2026-06-10', '2026-07-10', '2026-08-10'].map((day) => ({
@@ -70,11 +67,18 @@ const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallb
 let wrapper: VueWrapper;
 let queryClient: QueryClient;
 
-const mountWidget = async ({ period = JULY } = {}) => {
+const mountWidget = async ({
+  period = JULY,
+  config = { includePlanned: false, includeRecurring: true },
+}: { period?: typeof JULY; config?: { includePlanned?: boolean; includeRecurring?: boolean } } = {}) => {
   wrapper = mount(CashFlowWidget, {
     props: { selectedPeriod: period },
     global: {
       plugins: [i18n, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        'dashboard-widget-config': ref({ id: 'cash-flow', widgetId: 'cash-flow', config }),
+        'dashboard-save-widget-config': vi.fn(),
+      },
       stubs: {
         WidgetWrapper: { template: '<div><slot /></div>' },
         BudgetClosingBalance: true,
@@ -109,6 +113,20 @@ afterEach(() => {
 });
 
 describe('CashFlowWidget mode', () => {
+  it('opens on Recorded with both sources off and still allows a manual projection', async () => {
+    await mountWidget({ config: { includePlanned: false, includeRecurring: false } });
+    await expectShown({ mode: 'recorded', income: '$100' });
+    await tab('projected').trigger('click');
+    await expectShown({ mode: 'projected', income: '$100' });
+    expect(vi.mocked(getCashFlow).mock.calls.some(([params]) => isScheduledCall(params))).toBe(false);
+  });
+
+  it('uses the standard planned-only defaults for an unconfigured widget', async () => {
+    await mountWidget({ config: {} });
+    await expectShown({ mode: 'projected', income: '$1100' });
+    expect(vi.mocked(getCashFlow).mock.calls.some(([params]) => params.includeRecurring)).toBe(false);
+  });
+
   it('opens on Projected without showing recorded figures while the projection loads', async () => {
     let finishScheduled!: () => void;
     mockCashFlow({

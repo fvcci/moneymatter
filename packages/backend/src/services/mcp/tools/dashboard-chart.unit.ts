@@ -178,6 +178,8 @@ describe('get_dashboard_chart', () => {
       totals: { income: 0, expenses: 10, netFlow: -10, savingsRate: 0 },
     });
     expect(await read({ chart: 'cash-flow' })).toMatchObject({
+      includePlanned: true,
+      includeRecurring: false,
       posted: { savingsRate: null },
       trailingSavingsRate: null,
       projection: { totals: { savingsRate: null } },
@@ -188,7 +190,12 @@ describe('get_dashboard_chart', () => {
     settings({
       payday: 15,
       dashboard: {
-        widgets: [{ widgetId: 'cash-flow', config: { excludedCategoryIds: [hidden], includePlanned: false } }],
+        widgets: [
+          {
+            widgetId: 'cash-flow',
+            config: { excludedCategoryIds: [hidden], includePlanned: false, includeRecurring: true },
+          },
+        ],
       },
     });
     cash

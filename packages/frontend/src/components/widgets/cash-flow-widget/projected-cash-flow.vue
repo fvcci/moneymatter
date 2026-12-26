@@ -52,7 +52,7 @@ const { t } = useI18n();
 const { format } = useDateLocale();
 const { isShort } = useDashboardWidgetSize();
 const { baseCurrencyDecimals, formatBaseCurrency } = useFormatCurrency();
-const { includeRecurring, setIncludeRecurring, isSaving } = useScheduledConfig({ recurringDefault: true });
+const { includeRecurring, setIncludeRecurring, isSaving } = useScheduledConfig();
 
 const isOpen = ref(false);
 const isSetupOpen = ref(false);
