@@ -95,7 +95,7 @@ const annualFunding = ({
 /**
  * Splits a plan into everyday lines and annual goals, each with its unpaid bills taken off once.
  * `scheduled` holds only what no transaction has paid yet, so a bill moves from `bills` to `spent` when it posts.
- * A plan with no annual goal, or with nothing else, stays in one `everyday` group.
+ * A plan with no annual goal, or with nothing else, stays in one `everyday` group. `annual` lists the goals either way.
  */
 export const summarizeBudget = ({
   view,
@@ -154,7 +154,7 @@ export const summarizeBudget = ({
       committedPercent: periodSpend({ header: { totalActivity: -(spent + bills), totalAvailable: remaining } }).percent,
       overCount: everydayRows.filter((row) => row.remaining < 0).length,
     },
-    annual: (isSplit ? annualRows : []).flatMap((row): BudgetWidgetAnnualLine[] => {
+    annual: annualRows.flatMap((row): BudgetWidgetAnnualLine[] => {
       const { goal } = row.line;
       if (!goal) return [];
       return [
@@ -166,7 +166,7 @@ export const summarizeBudget = ({
         },
       ];
     }),
-    annualOverCount: isSplit ? annualRows.filter((row) => row.remaining < 0).length : 0,
+    annualOverCount: annualRows.filter((row) => row.remaining < 0).length,
     totalRemaining: sum({ values: rows.map((row) => row.remaining) }),
     /** Bills no budget line holds: paying them won't change any line, so they stay out of `remaining`. */
     outsideBills: sum({ values: [outsideBills] }),

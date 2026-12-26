@@ -4,7 +4,10 @@ import {
   loadBudgetPlanScheduled,
   loadBudgetPlans,
 } from '@/api/budget-plans';
+import { createSlavicPluralRule, i18n } from '@/i18n';
+import budgetPlansEn from '@/i18n/locales/chunks/en/pages/budget-plans.json';
 import dashboardEn from '@/i18n/locales/chunks/en/pages/dashboard.json';
+import dashboardUk from '@/i18n/locales/chunks/uk/pages/dashboard.json';
 import { areAmountsHidden } from '@/js/helpers/formatters';
 import type {
   BudgetPlanModel,
@@ -17,7 +20,7 @@ import type {
 import { createTestingPinia } from '@pinia/testing';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { RouterLinkStub, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { nextTick, reactive, ref } from 'vue';
+import { defineComponent, nextTick, reactive, ref } from 'vue';
 import { createI18n } from 'vue-i18n';
 
 import { everydayPace, periodDaysLeft, summarizeBudget } from './budget-widget-summary';
@@ -205,17 +208,17 @@ describe('components/widgets/budget-widget-summary', () => {
 
   test.each([
     { name: 'no annual goal', lines: [line({ lineId: 'a', assigned: 10 }), line({ lineId: 'b', assigned: 20 })] },
-    { name: 'only annual goals', lines: [annualLine()] },
+    { name: 'only annual goals', lines: [annualLine()], goals: ['annual'] },
     {
       name: 'a yearly goal whose line resets',
       lines: [line({ lineId: 'a', assigned: 10 }), line({ lineId: 'b', goal: yearlyGoal() })],
     },
     { name: 'no lines', lines: [] },
-  ])('keeps one group with $name', ({ lines }) => {
+  ])('keeps one group with $name', ({ lines, goals = [] }) => {
     const { isSplit, everyday, annual, totalRemaining } = summarize({ lines });
 
     expect(isSplit).toBe(false);
-    expect(annual).toEqual([]);
+    expect(annual.map((goal) => goal.line.lineId)).toEqual(goals);
     expect(everyday.rows).toHaveLength(lines.length);
     expect(everyday.remaining).toBe(totalRemaining);
   });
@@ -245,6 +248,15 @@ describe('components/widgets/budget-widget-summary', () => {
         annualRemaining: { amount: 450, until: '2030-12-31' },
       });
       expect(annualOf({ progress: 1300 })?.annualRemaining?.amount).toBe(-150);
+    });
+
+    test('gives a goal the same figures with or without an everyday line', () => {
+      const bills = [bill({ lineId: 'annual', amount: -20 })];
+      const alone = summarize({ lines: [annualLine()], bills });
+      const mixed = summarize({ lines: [line({ lineId: 'a', assigned: 10 }), annualLine()], bills });
+
+      expect(alone.annual).toEqual(mixed.annual);
+      expect(alone.annual[0]).toMatchObject({ remaining: -170, annualRemaining: { amount: 430, until: '2030-12-31' } });
     });
 
     test('auto-cover counts toward the target before and after an unpaid bill posts', () => {
@@ -303,8 +315,12 @@ describe('components/widgets/budget-widget-summary', () => {
     const lines = [line({ lineId: 'a', assigned: 100, activity: -120 }), annualLine()];
 
     expect(summarize({ lines })).toMatchObject({ annualOverCount: 1, everyday: { overCount: 1 } });
-    // The only group already reports its own lines.
-    expect(summarize({ lines: [annualLine()] })).toMatchObject({ annualOverCount: 0, everyday: { overCount: 1 } });
+    // One group holds the goals, so both counts cover the same lines.
+    expect(summarize({ lines: [annualLine()] })).toMatchObject({
+      annualOverCount: 1,
+      everyday: { overCount: 1, remaining: -150 },
+      totalRemaining: -150,
+    });
   });
 
   describe('everydayPace', () => {
@@ -444,29 +460,44 @@ vi.mock('@/stores', async (importOriginal) => ({
   useCurrenciesStore: () => reactive({ baseCurrency: ref({ currency: { code: 'USD' } }) }),
 }));
 
-describe('components/widgets/budget-widget pace', () => {
+const TooltipStub = defineComponent({
+  setup:
+    (_, { slots }) =>
+    () =>
+      slots.default?.(),
+});
+
+describe('components/widgets/budget-widget', () => {
   enableAutoUnmount(afterEach);
 
   const period = { id: 'june', startDate: '2030-06-01', endDate: '2030-07-01', isCurrent: true };
   const groceries = line({ lineId: 'a', name: 'Groceries', assigned: 330, activity: -30, groupId: null });
   const annual = { ...annualLine({ status: 'underfunded' }), groupId: null };
 
-  const renderWidget = async () => {
+  const renderWidget = async ({
+    config,
+    locale = 'en',
+  }: { config?: Record<string, unknown>; locale?: 'en' | 'uk' } = {}) => {
     const { default: BudgetWidget } = await import('./budget-widget.vue');
+    // Dates follow the app's own i18n instance.
+    i18n.global.locale.value = locale;
     return mount(BudgetWidget, {
+      attachTo: document.body,
       global: {
+        provide: config ? { 'dashboard-widget-config': ref({ id: 'budget', widgetId: 'budget', config }) } : undefined,
         plugins: [
           createTestingPinia({ createSpy: vi.fn }),
           [VueQueryPlugin, { queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }],
           createI18n({
             legacy: false,
-            locale: 'en',
+            locale,
+            pluralRules: { uk: createSlavicPluralRule({ locale: 'uk' }) },
             missingWarn: false,
             fallbackWarn: false,
-            messages: { en: dashboardEn },
+            messages: { en: { ...budgetPlansEn, ...dashboardEn }, uk: dashboardUk },
           }),
         ],
-        stubs: { RouterLink: RouterLinkStub, DesktopOnlyTooltip: true },
+        stubs: { RouterLink: RouterLinkStub, DesktopOnlyTooltip: TooltipStub },
       },
     });
   };
@@ -474,10 +505,17 @@ describe('components/widgets/budget-widget pace', () => {
   const mountWidget = async ({
     lines = [groceries],
     scheduled = async () => ({ items: [], outflowsByLine: [{ lineId: 'a', amount: -80 }] }) as never,
-  }: { lines?: BudgetPlanPeriodViewLine[]; scheduled?: () => Promise<BudgetPlanScheduled> } = {}) => {
+    config,
+    locale,
+  }: {
+    lines?: BudgetPlanPeriodViewLine[];
+    scheduled?: () => Promise<BudgetPlanScheduled>;
+    config?: Record<string, unknown>;
+    locale?: 'en' | 'uk';
+  } = {}) => {
     vi.mocked(loadBudgetPlanPeriodView).mockResolvedValue({ period, lines, groups: [] } as never);
     vi.mocked(loadBudgetPlanScheduled).mockImplementation(scheduled);
-    const wrapper = await renderWidget();
+    const wrapper = await renderWidget({ config, locale });
     // Each query starts once the one before it gives an ID.
     await vi.waitFor(() => expect(loadBudgetPlanScheduled).toHaveBeenCalled());
     await flushPromises();
@@ -513,6 +551,7 @@ describe('components/widgets/budget-widget pace', () => {
 
   afterEach(() => {
     areAmountsHidden.value = false;
+    i18n.global.locale.value = 'en';
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.resetAllMocks();
@@ -530,7 +569,6 @@ describe('components/widgets/budget-widget pace', () => {
     const { wrapper, pace } = await mountWidget();
     expect(wrapper.text()).toContain('11 days left');
     expect(pace.text()).toContain('About $20.00 a day through 30 Jun');
-    expect(pace.text()).not.toContain('annual goal');
 
     const chart = pace.get('[role="slider"]');
     expect(chart.attributes('aria-valuetext')).toBe('20 Jun: $200.00 left at the end of the day');
@@ -602,10 +640,272 @@ describe('components/widgets/budget-widget pace', () => {
     expect(second.pace.get('svg').html()).toBe(drawing);
   });
 
-  test('warns next to the pace when an annual goal is over budget', async () => {
-    const { pace } = await mountWidget({ lines: [groceries, annual] });
-    expect(pace.text()).toContain('$20.00 a day');
-    expect(pace.text()).toContain('1 annual goal is over budget and not part of this pace.');
+  const goalLine = ({
+    name,
+    available,
+    ...goal
+  }: { name: string; available: number } & Partial<BudgetPlanPeriodViewLineGoal>) => ({
+    ...line({ lineId: name, name, carriedIn: available, carryPolicy: 'signed', goal: yearlyGoal(goal) }),
+    groupId: null,
+  });
+  const annualText = ({ wrapper }: Pick<Awaited<ReturnType<typeof mountWidget>>, 'wrapper'>) =>
+    wrapper.get('[data-testid="budget-widget-annual"]').text();
+
+  test('shows every figure of the summary without opening the details', async () => {
+    const { wrapper } = await mountWidget({
+      lines: [groceries, { ...line({ lineId: 'b', name: 'Fun', activity: -5 }), groupId: null }, annual],
+      scheduled: async () =>
+        ({
+          items: [],
+          outflowsByLine: [
+            { lineId: 'a', amount: -80 },
+            { lineId: null, amount: -15 },
+          ],
+        }) as never,
+    });
+    const text = wrapper.get('[data-testid="budget-widget-summary"]').text();
+
+    for (const part of [
+      'Everyday',
+      '1 line over',
+      '$215.00',
+      'left after bills',
+      '11 days left',
+      'Spent$35.00 of $330.00',
+      'Upcoming bills$80.00',
+      'Left overall$65.00',
+      'Excludes $15.00 of unbudgeted bills',
+    ]) {
+      expect(text).toContain(part);
+    }
+    expect(text).not.toContain('Groceries');
+    // The shortfall stays in view first when a small widget has to scroll.
+    expect(text.indexOf('$150.00 over')).toBeLessThan(text.indexOf('Spent'));
+  });
+
+  test('names the annual goal that is over what it holds and what the year still leaves', async () => {
+    const { wrapper } = await mountWidget({ lines: [groceries, { ...annual, name: 'Travel' }] });
+
+    expect(annualText({ wrapper })).toContain('Travel$150.00 over');
+    expect(annualText({ wrapper })).toContain("Over what's set aside. Through 31 Dec, $450.00 left once fully funded.");
+
+    areAmountsHidden.value = true;
+    await nextTick();
+    expect(annualText({ wrapper })).toContain('Travel•••• over');
+    expect(wrapper.get('[data-testid="budget-widget-annual"]').html()).not.toMatch(/\$|150|450/);
+  });
+
+  test('says when a goal is over for the whole year and gives no annual figure it cannot know', async () => {
+    const { wrapper } = await mountWidget({
+      lines: [
+        groceries,
+        goalLine({ name: 'Gifts', available: -150, progress: 1200 }),
+        goalLine({ name: 'Car', available: -40, startPeriodStart: '2030-06-01' }),
+      ],
+    });
+    const text = annualText({ wrapper });
+
+    expect(text).toContain(
+      "Gifts$150.00 overOver what's set aside. Through 31 Dec, still $150.00 over once fully funded.",
+    );
+    expect(text).toMatch(/Car\$40\.00 overOver what's set aside\. Due 31 Dec, annual amount left unknown\.$/);
+  });
+
+  test('names each goal over its funding in a plan of annual goals only, without repeating the total', async () => {
+    const { wrapper } = await mountWidget({
+      lines: [
+        goalLine({ name: 'Healthy', available: 500 }),
+        { ...annual, name: 'Travel' },
+        goalLine({ name: 'Car', available: -40, startPeriodStart: '2030-06-01', dueDate: '2031-03-15' }),
+      ],
+      scheduled: async () => ({ items: [], outflowsByLine: [{ lineId: 'annual', amount: -20 }] }) as never,
+      config: { sortBy: 'overspent' },
+    });
+    const text = annualText({ wrapper });
+
+    expect(text).toContain('Travel$170.00 over');
+    expect(text).toContain('Through 31 Dec, $430.00 left once fully funded.');
+    expect(text).toContain("Car$40.00 overOver what's set aside. Due 15 Mar 2031, annual amount left unknown.");
+    const summary = wrapper.get('[data-testid="budget-widget-summary"]').text();
+    expect(summary).toContain('$290.00left after bills');
+    for (const repeated of ['Left overall', 'Everyday', 'lines over']) expect(summary).not.toContain(repeated);
+
+    await wrapper.get('[data-testid="budget-widget-details-btn"]').trigger('click');
+    await flushPromises();
+    const details = document.querySelector('[data-testid="budget-widget-details"]')!;
+    expect(details.textContent).toContain('Annual target$1,200.00');
+    expect(details.querySelectorAll('[data-testid="budget-widget-line"]')).toHaveLength(0);
+    // Listed once each, in the saved sort order.
+    expect(details.textContent!.match(/Travel|Car|Healthy/g)).toEqual(['Travel', 'Car', 'Healthy']);
+    expect(details.querySelectorAll('span.text-muted-foreground.tabular-nums')).toHaveLength(3);
+    expect(details.textContent).not.toContain('Everyday');
+  });
+
+  test('shows no annual section or second total in a plan without annual goals', async () => {
+    const { wrapper } = await mountWidget({ lines: [{ ...groceries, activity: -400, available: -70 }] });
+    const summary = wrapper.get('[data-testid="budget-widget-summary"]').text();
+
+    expect(wrapper.find('[data-testid="budget-widget-annual"]').exists()).toBe(false);
+    expect(summary).toContain('1 line over');
+    expect(summary).toContain('$150.00over after bills');
+    expect(summary).not.toContain('Left overall');
+  });
+
+  test('renders the summary in Ukrainian', async () => {
+    const { wrapper } = await mountWidget({
+      lines: [
+        groceries,
+        { ...line({ lineId: 'b', activity: -5 }), groupId: null },
+        { ...line({ lineId: 'c', activity: -5 }), groupId: null },
+        { ...annual, name: 'Подорожі' },
+      ],
+      locale: 'uk',
+    });
+    const summary = wrapper.get('[data-testid="budget-widget-summary"]').text();
+
+    for (const part of ['Перевитрат: 2', 'залишок після оплат', 'Залишок разом', 'Подорожі']) {
+      expect(summary).toContain(part);
+    }
+    expect(annualText({ wrapper })).toMatch(
+      /Бракує .*150.*Понад відкладене\. За повного фінансування до 31 груд\. залишиться .*450/,
+    );
+  });
+
+  test.each([
+    {
+      name: 'an unknown annual amount',
+      goal: { available: -40, startPeriodStart: '2030-06-01' },
+      caption: 'Понад відкладене. Термін 31 груд., залишок на рік невідомий.',
+    },
+    {
+      name: 'an unknown annual amount due in another year',
+      goal: { available: -40, startPeriodStart: '2031-02-01', dueDate: '2031-12-31' },
+      caption: 'Понад відкладене. Термін 31 груд. 2031, залишок на рік невідомий.',
+    },
+    {
+      name: 'no due date',
+      goal: { available: -40, dueDate: null },
+      caption: 'Понад відкладене. Залишок на рік невідомий.',
+    },
+    { name: 'an amount left', goal: { available: -150 }, caption: /до 31 груд\. залишиться .*450/ },
+    {
+      name: 'a full-year shortfall',
+      goal: { available: -150, progress: 1200 },
+      caption: /до 31 груд\. бракуватиме .*150/,
+    },
+  ])('ends a Ukrainian goal caption with one period ($name)', async ({ goal, caption }) => {
+    const { wrapper } = await mountWidget({
+      lines: [groceries, goalLine({ name: 'Подорожі', ...goal })],
+      locale: 'uk',
+    });
+    const text = wrapper.get('[data-testid="budget-widget-goal"] p').text();
+
+    if (typeof caption === 'string') expect(text).toBe(caption);
+    else expect(text).toMatch(caption);
+    expect(text).toMatch(/[^.]\.$/);
+    expect(text).not.toContain('..');
+  });
+
+  test('says the annual amount is unknown when the goal has no due date', async () => {
+    const { wrapper } = await mountWidget({
+      lines: [groceries, goalLine({ name: 'Car', available: -40, dueDate: null })],
+    });
+    expect(annualText({ wrapper })).toBe(
+      "Annual goalsCar$40.00 overOver what's set aside. Annual amount left unknown.",
+    );
+  });
+
+  test.each([
+    { available: [-300, -50], standard: null, narrow: '1 more over' },
+    { available: [-300, 50], standard: null, narrow: '1 more' },
+    { available: [-300, -50, -10, 5], standard: '1 more over', narrow: '2 more over' },
+    { available: [-300], standard: null, narrow: null },
+  ])('counts the goals each width leaves to the details ($available)', async ({ available, standard, narrow }) => {
+    const { wrapper } = await mountWidget({
+      lines: [groceries, ...available.map((amount, index) => goalLine({ name: `Goal ${index}`, available: amount }))],
+    });
+    const label = ({ id }: { id: string }) => wrapper.find(`[data-testid="budget-widget-more-${id}"]`);
+    const goals = wrapper.findAll('[data-testid="budget-widget-goal"]');
+
+    expect(label({ id: 'standard' }).exists() ? label({ id: 'standard' }).text() : null).toBe(standard);
+    expect(label({ id: 'narrow' }).exists() ? label({ id: 'narrow' }).text() : null).toBe(narrow);
+    // Only the second goal and the counts depend on the width.
+    expect(goals.map((goal) => goal.classes().includes('md:@max-[14rem]/budget:hidden'))).toEqual(
+      available.slice(0, 2).map((_, index) => index > 0),
+    );
+  });
+
+  test('puts the largest shortfalls first and counts the goals it leaves to the details', async () => {
+    const longName = 'Family travel and seasonal celebrations '.repeat(4).trim();
+    const goals = [
+      goalLine({ name: 'Healthy', available: 500 }),
+      goalLine({ name: 'Small', available: -10 }),
+      goalLine({ name: longName, available: -300 }),
+      goalLine({ name: 'Medium', available: -50 }),
+    ];
+    const over = await mountWidget({ lines: [groceries, ...goals] });
+    const text = annualText(over);
+    expect(text.indexOf(longName)).toBeGreaterThan(-1);
+    expect(text.indexOf(longName)).toBeLessThan(text.indexOf('Medium'));
+    expect(text).not.toContain('Small');
+    expect(text).toContain('Annual goals1 more over');
+
+    await over.wrapper.get('[data-testid="budget-widget-details-btn"]').trigger('click');
+    await flushPromises();
+    const details = document.querySelector('[data-testid="budget-widget-details"]')?.textContent;
+    for (const { name } of goals) expect(details).toContain(name);
+    over.wrapper.unmount();
+
+    const healthy = await mountWidget({
+      lines: [groceries, ...['A', 'B', 'C'].map((name) => goalLine({ name, available: 5 }))],
+    });
+    expect(annualText(healthy)).toContain('A$5.00 available');
+    expect(annualText(healthy)).toMatch(/^Annual goals1 more(?! over)/);
+  });
+
+  test('opens the sorted categories and annual breakdown in a dialog and returns focus on close', async () => {
+    const lines = [
+      groceries,
+      { ...line({ lineId: 'b', name: 'Dining', assigned: 10, activity: -60 }), groupId: null },
+      { ...line({ lineId: 'c', name: 'Fun', assigned: 10, activity: -20 }), groupId: null },
+      { ...annual, name: 'Travel' },
+    ];
+    const { wrapper } = await mountWidget({ lines, config: { sortBy: 'overspent' } });
+    const button = wrapper.get<HTMLButtonElement>('[data-testid="budget-widget-details-btn"]');
+    expect(button.attributes()).toMatchObject({ 'aria-haspopup': 'dialog', 'aria-label': 'Budget details' });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    button.element.focus();
+    await button.trigger('click');
+    await flushPromises();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const rows = [...dialog.querySelectorAll('[data-testid="budget-widget-line"]')];
+    expect(rows.map((row) => row.querySelector('span')?.textContent)).toEqual(['Dining', 'Fun', 'Groceries']);
+    for (const part of [
+      'Travel',
+      'Annual target$1,200.00',
+      'Funded so far$600.00',
+      'Assigned this period$100.00',
+      'Left through 31 Dec 2030 once fully funded$450.00',
+      'Excludes annual and savings goals.',
+    ]) {
+      expect(dialog.textContent).toContain(part);
+    }
+
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(button.element));
+  });
+
+  test('keeps the same budget strings and placeholders in English and Ukrainian', () => {
+    const tokensOf = ({ value, path = '' }: { value: unknown; path?: string }): [string, string[]][] =>
+      typeof value === 'string'
+        ? [[path, [...new Set(value.match(/\{\w+\}/g))].sort()]]
+        : Object.entries(value as object).flatMap(([key, child]) => tokensOf({ value: child, path: `${path}.${key}` }));
+
+    expect(Object.fromEntries(tokensOf({ value: dashboardUk.dashboard.widgets.budget }))).toEqual(
+      Object.fromEntries(tokensOf({ value: dashboardEn.dashboard.widgets.budget })),
+    );
   });
 
   test('shows the last day as today, without an end date', async () => {

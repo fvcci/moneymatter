@@ -379,10 +379,7 @@
         }
       },
       "budget": {
-        "spent": "spent",
         "ringLabel": "{percent}% of the budget is spent",
-        "headerLeft": "{amount} left",
-        "headerOver": "{amount} over",
         "daysLeft": "{count} day left | {count} days left",
         "lastDay": "Last day of the period",
         "empty": "No budget yet",
@@ -391,18 +388,22 @@
           "overspent": "Most overspent first"
         },
         "everyday": "Everyday",
-        "leftAfterBills": "left after upcoming bills",
-        "overAfterBills": "over after upcoming bills",
-        "leftBeforeBills": "left before upcoming bills",
-        "overBeforeBills": "over before upcoming bills",
-        "limit": "Limit",
+        "leftAfterBills": "left after bills",
+        "overAfterBills": "over after bills",
+        "leftBeforeBills": "left before bills",
+        "overBeforeBills": "over before bills",
         "spending": "Spent",
+        "spentOfLimit": "{spent} of {limit}",
         "upcomingBills": "Upcoming bills",
         "lineBills": "Upcoming bills: {amount}",
         "billsUnavailable": "Couldn't load upcoming bills, so they aren't subtracted.",
-        "outsideBills": "Not counted: {amount} in upcoming bills outside your budget lines.",
-        "linesOver": "{count} line over budget | {count} lines over budget",
-        "total": "Total with annual goals",
+        "outsideBills": "Excludes {amount} of unbudgeted bills",
+        "linesOver": "{count} line over | {count} lines over",
+        "total": "Left overall",
+        "details": {
+          "open": "Details",
+          "title": "Budget details"
+        },
         "pace": {
           "title": "Daily spending guide",
           "perDay": "About {amount} a day through {date}",
@@ -410,7 +411,6 @@
           "guide": "Based on your everyday budget. Excludes annual and savings goals.",
           "spent": "Nothing left for everyday spending through {date}.",
           "needsBills": "The daily pace appears once all upcoming bills load.",
-          "annualOver": "{count} annual goal is over budget and not part of this pace. | {count} annual goals are over budget and not part of this pace.",
           "chartLabel": "Everyday budget left by day at this pace",
           "chartValue": "{date}: {amount} left at the end of the day",
           "leftAtDayEnd": "Left at the end of the day"
@@ -423,7 +423,14 @@
           "fundedSince": "Funded since {date}",
           "assigned": "Assigned this period",
           "remaining": "Left through {date} once fully funded",
-          "viewTrackers": "View trackers"
+          "viewTrackers": "View trackers",
+          "over": "{amount} over",
+          "overFunded": "Over what's set aside. Annual amount left unknown.",
+          "overFundedDue": "Over what's set aside. Due {date}, annual amount left unknown.",
+          "overFundedOnly": "Over what's set aside. Through {date}, {amount} left once fully funded.",
+          "overFundedAndYear": "Over what's set aside. Through {date}, still {amount} over once fully funded.",
+          "more": "{count} more",
+          "moreOver": "{count} more over"
         }
       },
       "trackers": {
@@ -518,7 +525,7 @@
         },
         "budget": {
           "name": "Budget",
-          "description": "What is left in the current budget period, line by line"
+          "description": "What is left after bills, a daily spending guide and your annual goals"
         },
         "trackers": {
           "name": "Trackers",
