@@ -2,8 +2,11 @@ import {
   SUBSCRIPTION_FREQUENCIES,
   SUBSCRIPTION_TYPES,
   SUBSCRIPTION_WEEKEND_SHIFTS,
+  TRANSACTION_TRANSFER_NATURE,
   TRANSACTION_TYPES,
   type CreateBudgetPlanPayload,
+  type Decimal,
+  type RecordId,
 } from '@bt/shared/types';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import * as helpers from '@tests/helpers';
@@ -73,6 +76,12 @@ const setup = async ({
     helpers.setBudgetAssignment({ planId, periodId, lineId, payload: { scope: 'this_period', amount }, raw: true });
   return { account, plan, planId, current, next, past, view, cash, schedule, transaction, line, assign };
 };
+
+const setExcluded = ({ rows, excludeFromStats }: { rows: { id: string }[]; excludeFromStats: boolean }) =>
+  helpers.bulkUpdateTransactions({
+    payload: { transactionIds: rows.map((row) => row.id), excludeFromStats },
+    raw: true,
+  });
 
 describe('Expected recurring income in the budget pool', () => {
   beforeEach(() => {
@@ -344,6 +353,70 @@ describe('Expected recurring income in the budget pool', () => {
       paymentRows: [{ transactionId: receipt.id }],
     });
     expect(await drilldown('received')).toMatchObject({ total: 0, transactions: [] });
+  });
+
+  it('forecasts rows excluded from stats as other movements, keeping balances', async () => {
+    const { planId, account, past, view, cash, transaction, line, assign } = await setup({ settings: {} });
+    const expense = TRANSACTION_TYPES.expense;
+    const [second, outside] = await Promise.all([
+      helpers.createAccount({ raw: true }),
+      helpers.createAccount({ raw: true }),
+    ]);
+    await helpers.setBudgetPlanAccounts({ planId, accountIds: [account.id, second.id], raw: true });
+    const { id: lineId, categoryId } = await line({ name: 'Household' });
+    await assign({ lineId, amount: 250 });
+
+    const pastNoon = `${past.startDate}T12:00:00Z`;
+    await transaction({ amount: 500, time: pastNoon });
+    const pastDuplicate = await transaction({ amount: 40, time: pastNoon, transactionType: expense });
+    // The same salary and bill, once from an import and once from the bank.
+    await transaction({ amount: 1000, time: noon('03') });
+    const salaryDuplicate = await transaction({ amount: 1000, time: noon('03') });
+    await transaction({ amount: 50, time: noon('04'), categoryId, transactionType: expense });
+    const billDuplicate = await transaction({ amount: 50, time: noon('04'), categoryId, transactionType: expense });
+    const laterReceipt = await transaction({ amount: 300, time: noon('25') });
+    const purchase = await transaction({ amount: 120, time: noon('05'), transactionType: expense });
+    const refund = await transaction({ amount: 30, time: noon('06') });
+    await helpers.createSingleRefund({ originalTxId: purchase.id, refundTxId: refund.id }, true);
+
+    const transfer = ({ amount, destinationAccountId }: { amount: number; destinationAccountId: RecordId }) =>
+      transaction({
+        amount,
+        time: noon('05'),
+        transactionType: expense,
+        transferNature: TRANSACTION_TRANSFER_NATURE.common_transfer,
+        destinationAmount: amount,
+        destinationAccountId,
+      });
+    const insidePlan = await transfer({ amount: 70, destinationAccountId: second.id });
+    const outOfPlan = await transfer({ amount: 60, destinationAccountId: outside.id });
+    await helpers.balanceAdjustment({ id: second.id, payload: { targetBalance: 100 as Decimal }, raw: true });
+
+    const expectForecast = async (cashForecast: {
+      income: number;
+      spending: number;
+      otherMovements: number;
+      closingBalance: number;
+    }) => {
+      expect((await cash()).cashForecast).toEqual({ openingBalance: 460, ...cashForecast });
+      expect((await view()).pool!.balance.cash).toBe(2240);
+    };
+
+    // Spending is 280 booked plus the 150 left of the assignment. The 30 is the balance adjustment.
+    const allCounted = { income: 2330, spending: 430, otherMovements: 30, closingBalance: 2390 };
+    await expectForecast(allCounted);
+
+    // Flagging the purchase takes its refund along. Without the bill duplicate, 200 of the assignment is left.
+    const duplicates = [pastDuplicate, salaryDuplicate, billDuplicate, laterReceipt, purchase];
+    await setExcluded({ rows: duplicates, excludeFromStats: true });
+    await expectForecast({ income: 1000, spending: 310, otherMovements: 1190, closingBalance: 2340 });
+
+    const transfers = [insidePlan, outOfPlan];
+    await setExcluded({ rows: transfers, excludeFromStats: true });
+    await expectForecast({ income: 1000, spending: 250, otherMovements: 1130, closingBalance: 2340 });
+
+    await setExcluded({ rows: [...duplicates, ...transfers], excludeFromStats: false });
+    await expectForecast(allCounted);
   });
 
   it('filters ineligible schedules and applies recurrence caps and currency conversion in a 14-day period', async () => {
