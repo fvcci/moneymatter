@@ -97,6 +97,8 @@ export interface ProviderAccount {
 export interface SyncedTransactionRow {
   originalId: string;
   time: Date;
+  /** Compared with the sync start to decide whether the row may be created; `time` when absent. */
+  eligibleAt?: Date;
   /**
    * Signed decimal as the provider reports it; negative is an expense. A string is accepted so
    * SimpleFIN's decimal is parsed strictly by `Money.fromDecimal`, and only after dedup.

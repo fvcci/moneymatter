@@ -434,6 +434,10 @@ This is the per-account unlink/relink flow (distinct from full provider disconne
      This ensures manual transactions added during unlink period are preserved
      and only truly new bank transactions are imported
      Note: Monobank/Enable Banking filter via API params; LunchFlow filters post-fetch
+     SimpleFIN requests at least the last 14 days where the link permits. It imports
+     a returned purchase when its purchase or posting time reaches the account's
+     sync start, but skips purchases made before the link. If both times predate
+     the sync start, the row still needs a period load.
 ```
 
 ### Why Two-Tier Dedup?

@@ -127,6 +127,44 @@ const waitForCompletedSync = async ({ accountId }: { accountId: string }): Promi
   expect(accounts.find((account) => account.accountId === accountId)?.status).toBe(SyncStatus.COMPLETED);
 };
 
+const buildSettledTransaction = ({
+  id,
+  transactedAt,
+  postedAt,
+}: {
+  id: string;
+  transactedAt: Date;
+  postedAt: Date;
+}): SimplefinTransaction => ({
+  id,
+  transacted_at: toEpochSeconds({ date: transactedAt }),
+  posted: toEpochSeconds({ date: postedAt }),
+  amount: '-25.00',
+  description: `Synthetic purchase ${id}`,
+  payee: 'Synthetic Merchant',
+  memo: '',
+  pending: false,
+});
+
+/** The unwindowed mock returns every row on each request, so only the creation gate can drop one. */
+const serveTransactions = ({
+  account1 = [],
+  account2 = [],
+}: {
+  account1?: SimplefinTransaction[];
+  account2?: SimplefinTransaction[];
+}) =>
+  global.mswMockServer.use(
+    getSimplefinAccountsMock({
+      response: getMockedSimplefinAccountSet({ account1Transactions: account1, account2Transactions: account2 }),
+    }),
+  );
+
+const storedOriginalIds = async ({ accountId }: { accountId: string }) =>
+  (await Transactions.findAll({ where: { accountId, originalId: { [Op.ne]: null } } }))
+    .map((tx) => tx.originalId)
+    .toSorted();
+
 const isBridgeWarning = ([message]: unknown[]) => message === '[SimpleFIN] Bridge warning';
 
 describe('SimpleFIN Data Provider E2E', () => {
@@ -1226,6 +1264,192 @@ describe('SimpleFIN Data Provider E2E', () => {
       expect(await Transactions.count({ where: { accountId, originalId: { [Op.ne]: null } } })).toBe(
         HISTORY_DAYS_AGO.length + 1,
       );
+    });
+  });
+
+  describe('Late-posted transactions', () => {
+    it('imports a purchase that posts after a newer one, once, at its purchase time (single-account sync)', async () => {
+      const now = new Date();
+      const newest = buildSettledTransaction({
+        id: 'newest',
+        transactedAt: subDays(now, 3),
+        postedAt: subDays(now, 3),
+      });
+      const { connectionId, accountId } = await connectAndImport([newest]);
+      const sync = () => helpers.bankDataProviders.syncTransactionsForAccount({ connectionId, accountId, raw: true });
+
+      const late = buildSettledTransaction({ id: 'late', transactedAt: subDays(now, 5), postedAt: subDays(now, 1) });
+      const settledBeforeAnchor = buildSettledTransaction({
+        id: 'settled-before-anchor',
+        transactedAt: subDays(now, 6),
+        postedAt: subDays(now, 4),
+      });
+      // Some banks post at the start of the day, before the purchase time itself.
+      const postedBeforePurchase = buildSettledTransaction({
+        id: 'posted-before-purchase',
+        transactedAt: subDays(now, 2),
+        postedAt: subDays(now, 4),
+      });
+      const zeroPurchaseTime = { ...late, id: 'zero-purchase-time', transacted_at: 0 };
+      const feed = [newest, settledBeforeAnchor, postedBeforePurchase, zeroPurchaseTime];
+
+      // While pending the purchase stays out, whichever way the bridge marks it.
+      serveTransactions({ account1: [...feed, { ...late, pending: true }] });
+      await sync();
+      serveTransactions({ account1: [...feed, { ...late, posted: 0 }] });
+      await sync();
+      expect(await storedOriginalIds({ accountId })).toEqual([
+        'newest',
+        'posted-before-purchase',
+        'zero-purchase-time',
+      ]);
+
+      // The rows stored above moved the anchor to one day ago, so this one settles after that.
+      const settled = { ...late, posted: toEpochSeconds({ date: subHours(now, 1) }) };
+      const recorder = createSimplefinAccountsRecorder({ account1Transactions: [...feed, settled], windowed: true });
+      global.mswMockServer.use(recorder.handler);
+      await sync();
+      await sync();
+      const starts = recorder.requests.map((url) => url.searchParams.get('start-date')).filter(Boolean);
+      expect(starts.length).toBeGreaterThan(0);
+      // A bridge filtering on purchase date instead of posted date must also return the late purchase.
+      expect(Math.max(...starts.map(Number))).toBeLessThanOrEqual(late.transacted_at!);
+
+      const expectedIds = ['late', 'newest', 'posted-before-purchase', 'zero-purchase-time'];
+      expect(await storedOriginalIds({ accountId })).toEqual(expectedIds);
+      const stored = await Transactions.findAll({ where: { accountId } });
+      const timeOf = (id: string) =>
+        toEpochSeconds({ date: new Date(stored.find((tx) => tx.originalId === id)!.time) });
+      expect(timeOf('late')).toBe(late.transacted_at);
+      expect(timeOf('zero-purchase-time')).toBe(zeroPurchaseTime.posted);
+
+      // A removed late purchase stays removed although it still passes the posted-time gate.
+      const removed = stored.find((tx) => tx.originalId === 'late')!;
+      await helpers.reconciliationRemove({ transactionIds: [removed.id], raw: true });
+      await sync();
+      expect(await storedOriginalIds({ accountId })).toEqual(expectedIds.filter((id) => id !== 'late'));
+    });
+
+    it('gates each account on its own newest row in a batched connection sync', async () => {
+      const now = new Date();
+      const newest1 = buildSettledTransaction({
+        id: 'a1-newest',
+        transactedAt: subDays(now, 3),
+        postedAt: subDays(now, 3),
+      });
+      const newest2 = buildSettledTransaction({
+        id: 'a2-newest',
+        transactedAt: subDays(now, 20),
+        postedAt: subDays(now, 20),
+      });
+      const connectionId = await connectSimplefin();
+      serveTransactions({ account1: [newest1], account2: [newest2] });
+      const { syncedAccounts } = await helpers.bankDataProviders.connectSelectedAccounts({
+        connectionId,
+        accountExternalIds: [SIMPLEFIN_ACCOUNT_1, SIMPLEFIN_ACCOUNT_2],
+        raw: true,
+      });
+      const accountIdOf = (externalId: string) => syncedAccounts.find((a) => a.externalId === externalId)!.id;
+
+      const late1 = buildSettledTransaction({
+        id: 'a1-late',
+        transactedAt: subDays(now, 5),
+        postedAt: subDays(now, 1),
+      });
+      // Inside the window shared with the second account, but settled before this account's newest row.
+      const old1 = buildSettledTransaction({
+        id: 'a1-old',
+        transactedAt: subDays(now, 12),
+        postedAt: subDays(now, 10),
+      });
+      const late2 = buildSettledTransaction({
+        id: 'a2-late',
+        transactedAt: subDays(now, 22),
+        postedAt: subDays(now, 10),
+      });
+      serveTransactions({ account1: [newest1, late1, old1], account2: [newest2, late2] });
+      await helpers.bankDataProviders.syncConnection({ connectionId, raw: true });
+      await waitForCompletedSync({ accountId: accountIdOf(SIMPLEFIN_ACCOUNT_1) });
+      await waitForCompletedSync({ accountId: accountIdOf(SIMPLEFIN_ACCOUNT_2) });
+
+      expect(await storedOriginalIds({ accountId: accountIdOf(SIMPLEFIN_ACCOUNT_1) })).toEqual([
+        'a1-late',
+        'a1-newest',
+      ]);
+      expect(await storedOriginalIds({ accountId: accountIdOf(SIMPLEFIN_ACCOUNT_2) })).toEqual([
+        'a2-late',
+        'a2-newest',
+      ]);
+      const storedLate = (await Transactions.findOne({ where: { originalId: 'a1-late' } }))!;
+      expect(toEpochSeconds({ date: new Date(storedLate.time) })).toBe(late1.transacted_at);
+    });
+
+    it('never creates a pre-link purchase that posts after the link, in either sync path', async () => {
+      const now = new Date();
+      const linkedAt = subDays(now, 10);
+      const accountId = await createTrackedAccount({ manualSpentAt: subDays(now, 30) });
+      const connectionId = await connectSimplefin();
+      serveTransactions({});
+      await helpers.linkAccountToBankConnection({
+        id: accountId,
+        connectionId,
+        externalAccountId: SIMPLEFIN_ACCOUNT_1,
+        raw: true,
+      });
+      await waitForCompletedSync({ accountId });
+      await helpers.backdateLink({ accountId, linkedAt });
+
+      const newest = buildSettledTransaction({
+        id: 'newest',
+        transactedAt: subDays(now, 3),
+        postedAt: subDays(now, 3),
+      });
+      // On the link day but before the link moment, so a day-level cutoff would let it in.
+      const preLink = buildSettledTransaction({
+        id: 'pre-link',
+        transactedAt: new Date(linkedAt.getTime() - 1000),
+        postedAt: subHours(now, 2),
+      });
+      const postLink = buildSettledTransaction({
+        id: 'post-link',
+        transactedAt: new Date(linkedAt.getTime() + 1000),
+        postedAt: subHours(now, 2),
+      });
+
+      serveTransactions({ account1: [newest, preLink] });
+      await helpers.bankDataProviders.syncTransactionsForAccount({ connectionId, accountId, raw: true });
+      expect(await storedOriginalIds({ accountId })).toEqual(['newest']);
+
+      serveTransactions({ account1: [newest, preLink, postLink] });
+      await helpers.bankDataProviders.syncConnection({ connectionId, raw: true });
+      await waitForCompletedSync({ accountId });
+      expect(await storedOriginalIds({ accountId })).toEqual(['newest', 'post-link']);
+    });
+
+    it('keeps a period load on purchase time', async () => {
+      const now = new Date();
+      const connectionId = await connectSimplefin();
+      const accountId = await importFirstAccount(connectionId);
+      const inside = buildSettledTransaction({
+        id: 'inside',
+        transactedAt: subDays(now, 8),
+        postedAt: subDays(now, 7),
+      });
+      const boughtBefore = buildSettledTransaction({
+        id: 'bought-before',
+        transactedAt: subDays(now, 12),
+        postedAt: subDays(now, 9),
+      });
+      serveTransactions({ account1: [inside, boughtBefore] });
+
+      await helpers.bankDataProviders.loadTransactionsForPeriod({
+        connectionId,
+        accountId,
+        from: subDays(now, 10).toISOString(),
+        to: now.toISOString(),
+        raw: true,
+      });
+      expect(await storedOriginalIds({ accountId })).toEqual(['inside']);
     });
   });
 

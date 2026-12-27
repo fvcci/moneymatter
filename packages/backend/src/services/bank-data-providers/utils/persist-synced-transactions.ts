@@ -13,7 +13,8 @@ import { notifyPlannedConfirmations } from './notify-planned-confirmations';
 /**
  * Persists rows in the given order, so callers must pass them oldest first. `matchPlanned`
  * is false for a backfill (must not consume plans) and is further gated on the account
- * having planned rows, probed once per call. Rows before `createFromDate` are deduped, never created.
+ * having planned rows, probed once per call. Rows whose `eligibleAt` (else `time`) is before `createFromDate`
+ * are deduped, never created.
  */
 export const persistSyncedTransactions = async ({
   account,
@@ -74,7 +75,7 @@ export const persistSyncedTransactions = async ({
     }
 
     // Never create rows before the link date: that history is already absorbed into the opening balance.
-    if (createFromDate && row.time < createFromDate) {
+    if (createFromDate && (row.eligibleAt ?? row.time) < createFromDate) {
       skippedPreLinkCount += 1;
       continue;
     }

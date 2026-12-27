@@ -17,11 +17,13 @@ import BankDataProviderConnections from '@models/bank-data-provider-connections.
 import { runPendingLinkAbsorb } from '@services/accounts/absorb-link-residual';
 import { lockLinkedBankAccount } from '@services/accounts/lock-account-row';
 import { stampBankHistorySeam } from '@services/accounts/rebuild-balance-history';
+import { getLinkedAt } from '@services/accounts/seam';
 import { BaseBankDataProvider, ProviderAccount, ProviderMetadata } from '@services/bank-data-providers';
 import { withTransaction } from '@services/common/with-transaction';
 
 import { SyncStatus, setAccountSyncStatus, setAccountsSyncStatus } from '../sync/sync-status-tracker';
 import { PROVIDER_TO_ACCOUNT_TYPE } from '../types';
+import { clampSyncStartToLink } from '../utils/clamp-sync-start-to-link';
 import { encryptCredentials } from '../utils/credential-encryption';
 import { linkAndEmitSyncedTransactions } from '../utils/link-and-emit-synced-transactions';
 import { persistSyncedTransactions } from '../utils/persist-synced-transactions';
@@ -93,6 +95,13 @@ function splitIntoWindows(from: Date, to: Date): { from: Date; to: Date }[] {
 
   return windows;
 }
+
+// A bridge may filter by purchase date. Request at least the last two weeks, as for Akahu,
+// without adding a 44-day page or relaxing the cutoff for creating rows.
+const syncFetchStart = ({ account, from, to }: { account: Accounts; from: Date; to: Date }): Date => {
+  const lookback = new Date(to.getTime() - 14 * 24 * 60 * 60 * 1000);
+  return from < lookback ? from : clampSyncStartToLink({ account, from: lookback });
+};
 
 /**
  * SimpleFIN Bridge provider.
@@ -334,7 +343,11 @@ export class SimplefinProvider extends BaseBankDataProvider {
         return { account, matchPlanned, createFromDate: from };
       }),
     );
-    const from = new Date(Math.min(...plans.map((plan) => plan.createFromDate.getTime())));
+    const from = new Date(
+      Math.min(
+        ...plans.map(({ account, createFromDate }) => syncFetchStart({ account, from: createFromDate, to }).getTime()),
+      ),
+    );
 
     let byExternalId: Map<string, AccountTransactionsBucket>;
     try {
@@ -672,7 +685,7 @@ export class SimplefinProvider extends BaseBankDataProvider {
       connectionId,
       apiClient,
       accountExternalId: account.externalId!,
-      from,
+      from: matchPlanned ? syncFetchStart({ account, from, to }) : from,
       to,
     });
 
@@ -694,6 +707,9 @@ export class SimplefinProvider extends BaseBankDataProvider {
    * in the caller, so this is shared by the per-account path
    * ({@link ingestTransactions}) and the batched connection-level sync
    * ({@link syncConnectionAccounts}).
+   *
+   * `matchPlanned` is true only for a sync that resumes from stored history. Only such a sync accepts
+   * purchases that settled late; a backfill or period load creates rows by purchase time alone.
    */
   private async persistAccountTransactions({
     connection,
@@ -708,6 +724,8 @@ export class SimplefinProvider extends BaseBankDataProvider {
     matchPlanned?: boolean;
     createFromDate: Date;
   }): Promise<string[]> {
+    const linkedAt = getLinkedAt({ externalData: account.externalData });
+
     const { createdTransactionIds, mergedIntoPlannedCount } = await persistSyncedTransactions({
       account,
       userId: connection.userId,
@@ -716,23 +734,31 @@ export class SimplefinProvider extends BaseBankDataProvider {
       // Oldest first so balance-history ordering is natural.
       rows: transactions
         .toSorted((a, b) => a.posted - b.posted)
-        .map((tx) => ({
-          originalId: tx.id,
+        .map((tx) => {
+          const posted = new Date(tx.posted * 1000);
           // `transacted_at` (when it actually happened) beats `posted` (when the
           // bank cleared it) for user-facing date. Falls back to `posted` for
-          // bridges/banks that don't expose `transacted_at`.
-          time: new Date((tx.transacted_at ?? tx.posted) * 1000),
-          amount: tx.amount,
-          note: tx.description || tx.payee || tx.memo || '',
-          externalData: {
-            payee: tx.payee,
-            memo: tx.memo,
-            sfinAccountId: account.externalId,
-            posted: tx.posted,
-            transactedAt: tx.transacted_at,
-          },
-          rawMerchantName: tx.payee?.trim() || null,
-        })),
+          // bridges/banks that omit `transacted_at` or send 0.
+          const time = tx.transacted_at ? new Date(tx.transacted_at * 1000) : posted;
+          // A late posting can cross the sync start, but pre-link purchases may already have manual copies.
+          const afterLink = !linkedAt || time >= linkedAt;
+
+          return {
+            originalId: tx.id,
+            time,
+            eligibleAt: matchPlanned && afterLink && posted > time ? posted : time,
+            amount: tx.amount,
+            note: tx.description || tx.payee || tx.memo || '',
+            externalData: {
+              payee: tx.payee,
+              memo: tx.memo,
+              sfinAccountId: account.externalId,
+              posted: tx.posted,
+              transactedAt: tx.transacted_at,
+            },
+            rawMerchantName: tx.payee?.trim() || null,
+          };
+        }),
       matchPlanned,
       createFromDate,
     });
