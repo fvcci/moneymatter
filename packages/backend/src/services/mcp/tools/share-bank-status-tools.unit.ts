@@ -1,13 +1,19 @@
-import { USER_ROLES } from '@bt/shared/types';
+import { BANK_PROVIDER_TYPE, FEATURES, USER_ROLES } from '@bt/shared/types';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { NotFoundError } from '@js/errors';
+import { redisClient } from '@root/redis-client';
 import { getConnectionDetails } from '@services/bank-data-providers/connection/get-connection-details';
 import { listUserConnections } from '@services/bank-data-providers/connection/list-user-connections';
 import {
+  countUnfinishedMonobankJobsForUser,
   getActiveJobsForUser,
   getJobGroupProgress,
+  refreshMonobankBundleDiscovery,
 } from '@services/bank-data-providers/monobank/transaction-sync-queue';
 import { getUserAccountsSyncStatus } from '@services/bank-data-providers/sync/get-user-sync-status';
+import { queueConnectionSync } from '@services/bank-data-providers/sync/sync-manager';
+import { getMultipleAccountsSyncStatus } from '@services/bank-data-providers/sync/sync-status-tracker';
+import { isBaseCurrencyChangeLocked } from '@services/currencies/base-currency-lock';
 import { listReceivedInvitations, listSentInvitations } from '@services/sharing/invitations/list-invitations.service';
 import { listMembers } from '@services/sharing/members/list-members.service';
 import { listSharedWithMe } from '@services/sharing/members/list-shared-with-me.service';
@@ -26,7 +32,15 @@ jest.mock('@services/bank-data-providers/connection/get-connection-details', () 
   getConnectionDetails: jest.fn(),
 }));
 jest.mock('@services/bank-data-providers/sync/get-user-sync-status', () => ({ getUserAccountsSyncStatus: jest.fn() }));
+jest.mock('@services/bank-data-providers/sync/sync-manager', () => ({ queueConnectionSync: jest.fn() }));
+jest.mock('@services/bank-data-providers/sync/sync-status-tracker', () => ({
+  getMultipleAccountsSyncStatus: jest.fn(),
+  SyncStatus: { COMPLETED: 'completed', FAILED: 'failed', QUEUED: 'queued', SYNCING: 'syncing' },
+}));
+jest.mock('@services/currencies/base-currency-lock', () => ({ isBaseCurrencyChangeLocked: jest.fn() }));
 jest.mock('@services/bank-data-providers/monobank/transaction-sync-queue', () => ({
+  countUnfinishedMonobankJobsForUser: jest.fn(),
+  refreshMonobankBundleDiscovery: jest.fn(),
   getActiveJobsForUser: jest.fn(),
   getJobGroupProgress: jest.fn(),
 }));
@@ -36,6 +50,7 @@ import { listBankConnectionsTool } from './list-bank-connections';
 import { listShareInvitationsTool } from './list-share-invitations';
 import { listShareMembersTool } from './list-share-members';
 import { listSharedWithMeTool } from './list-shared-with-me';
+import { syncBankConnectionTool } from './sync-bank-connection';
 
 // Reads need only finance:read: a read-only plan and no write scope must not limit any of them.
 const READER = makeExtra({ scopes: ['finance:read'], readOnly: true });
@@ -553,6 +568,209 @@ describe('list_bank_connections', () => {
   });
 });
 
+describe('sync_bank_connection', () => {
+  const tool = captureTools({ register: syncBankConnectionTool })[0]!;
+  const features = [FEATURES.bank_providers];
+  const writer = makeExtra({ scopes: ['finance:write'], features });
+  const args = { connectionId: 'aBcDeF22-2222-4222-8222-222222222222' };
+  const details = {
+    id: args.connectionId.toLowerCase(),
+    providerType: BANK_PROVIDER_TYPE.SIMPLEFIN,
+    accounts: [{ id: ACCOUNT_ID }],
+    isActive: true,
+    lastSyncAt: null,
+    provider: { features: { supportsManualSync: true, minSyncInterval: 300_000 } },
+  };
+  const queue = jest.mocked(queueConnectionSync);
+  const syncStatuses = jest.mocked(getMultipleAccountsSyncStatus);
+
+  beforeEach(() => {
+    syncStatuses.mockResolvedValue([]);
+    // Exercise the real withLock wrapper with the unit suite's in-memory Redis mock.
+    const locks = new Map<string, string>();
+    const set = jest.mocked(redisClient.set) as unknown as jest.Mock<
+      (key: string, value: string) => Promise<string | null>
+    >;
+    set.mockImplementation(async (key, value) => {
+      if (locks.has(key)) return null;
+      locks.set(key, value);
+      return 'OK';
+    });
+    jest.mocked(redisClient.get).mockImplementation(async (key) => locks.get(String(key)) ?? null);
+    jest.mocked(redisClient.del).mockImplementation(async (key) => Number(locks.delete(String(key))));
+  });
+
+  it('registers a write for one bank connection in imports', () => {
+    expect(tool.name).toBe('sync_bank_connection');
+    expect(syncBankConnectionTool.toolset).toBe('imports');
+    expect(tool.config.annotations?.readOnlyHint).toBe(false);
+    expect(tool.config.description).toContain('finance:write');
+    expect(tool.config.description).toContain('get_bank_sync_status');
+  });
+
+  it.each([{}, { connectionId: null }, { connectionId: 'all' }, { ...args, all: true }])(
+    'rejects missing, invalid or extra input %j before looking up a connection',
+    async (input) => {
+      await expect(tool.handler(input, writer)).rejects.toThrow();
+      expect(connectionDetailsService).not.toHaveBeenCalled();
+      expect(queue).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { totalAccounts: 2, status: 'requested' },
+    { totalAccounts: 0, status: 'not_queued' },
+  ])(
+    'requests only the owned canonical connection and reports $totalAccounts eligible accounts',
+    async ({ totalAccounts, status }) => {
+      connectionDetailsService.mockResolvedValue(details as never);
+      queue.mockResolvedValue({ totalAccounts, queuedAccounts: totalAccounts });
+
+      const result = await call({ tool, args, extra: writer });
+
+      expect(connectionDetailsService).toHaveBeenCalledWith({ userId: 42, connectionId: args.connectionId });
+      expect(queue).toHaveBeenCalledTimes(1);
+      expect(queue).toHaveBeenCalledWith({ userId: 42, connectionId: details.id });
+      expect(result).toEqual({ connectionId: details.id, totalAccounts, status });
+      expect(refreshMonobankBundleDiscovery).not.toHaveBeenCalled();
+    },
+  );
+
+  it('holds one lock from lookup through enqueue for concurrent requests with different UUID casing', async () => {
+    const enqueueStarted = Promise.withResolvers<void>();
+    const finishEnqueue = Promise.withResolvers<void>();
+    connectionDetailsService.mockResolvedValue(details as never);
+    queue.mockImplementationOnce(async () => {
+      enqueueStarted.resolve();
+      await finishEnqueue.promise;
+      return { totalAccounts: 1, queuedAccounts: 1 };
+    });
+
+    const first = call({ tool, args, extra: writer });
+    await enqueueStarted.promise;
+    try {
+      await expect(tool.handler({ connectionId: details.id }, writer)).rejects.toThrow(/already syncing/);
+      expect(connectionDetailsService).toHaveBeenCalledTimes(1);
+      expect(queue).toHaveBeenCalledTimes(1);
+      expect(redisClient.set).toHaveBeenCalledWith(
+        `mcp:bank-sync:42:${details.id}`,
+        expect.any(String),
+        'EX',
+        expect.any(Number),
+        'NX',
+      );
+    } finally {
+      finishEnqueue.resolve();
+    }
+    await expect(first).resolves.toMatchObject({ status: 'requested' });
+    expect(redisClient.del).toHaveBeenCalledWith(`mcp:bank-sync:42:${details.id}`);
+  });
+
+  it.each(['queued', 'syncing'])('refuses a %s account before checking Monobank batches', async (status) => {
+    connectionDetailsService.mockResolvedValue({ ...details, providerType: BANK_PROVIDER_TYPE.MONOBANK } as never);
+    syncStatuses.mockResolvedValue([{ status }] as never);
+
+    await expect(tool.handler(args, writer)).rejects.toThrow(/already syncing/);
+    expect(syncStatuses).toHaveBeenCalledWith([ACCOUNT_ID]);
+    expect(refreshMonobankBundleDiscovery).not.toHaveBeenCalled();
+    expect(countUnfinishedMonobankJobsForUser).not.toHaveBeenCalled();
+    expect(queue).not.toHaveBeenCalled();
+  });
+
+  it('refuses unfinished Monobank batches on the owned connection even after the account status expires', async () => {
+    connectionDetailsService.mockResolvedValue({ ...details, providerType: BANK_PROVIDER_TYPE.MONOBANK } as never);
+    jest.mocked(countUnfinishedMonobankJobsForUser).mockResolvedValue(1);
+
+    await expect(tool.handler(args, writer)).rejects.toThrow(
+      'This connection is already syncing. Check get_bank_sync_status for progress.',
+    );
+    expect(refreshMonobankBundleDiscovery).toHaveBeenCalledTimes(1);
+    expect(countUnfinishedMonobankJobsForUser).toHaveBeenCalledWith({ userId: 42, connectionId: details.id });
+    expect(queue).not.toHaveBeenCalled();
+  });
+
+  it('allows a Monobank sync when only a different connection has unfinished batches', async () => {
+    connectionDetailsService.mockResolvedValue({ ...details, providerType: BANK_PROVIDER_TYPE.MONOBANK } as never);
+    jest
+      .mocked(countUnfinishedMonobankJobsForUser)
+      .mockImplementation(async ({ connectionId }) => (connectionId === details.id ? 0 : 1));
+    queue.mockResolvedValue({ totalAccounts: 1, queuedAccounts: 1 });
+
+    await expect(call({ tool, args, extra: writer })).resolves.toMatchObject({ status: 'requested' });
+    expect(queue).toHaveBeenCalledWith({ userId: 42, connectionId: details.id });
+  });
+
+  it.each([
+    { connectionAge: 60_000, accountAge: 10_000, status: 'failed' },
+    { connectionAge: 10_000, accountAge: 60_000, status: 'failed' },
+    { connectionAge: 600_000, accountAge: 10_000, status: 'completed' },
+  ])(
+    'calculates the retry time from the latest connection or account timestamp %j',
+    async ({ connectionAge, accountAge, status }) => {
+      const now = Date.now();
+      connectionDetailsService.mockResolvedValue({
+        ...details,
+        lastSyncAt: new Date(now - connectionAge).toISOString(),
+      } as never);
+      syncStatuses.mockResolvedValue([{ status, completedAt: new Date(now - accountAge).toISOString() }] as never);
+
+      await expect(tool.handler(args, writer)).rejects.toThrow(new Date(now - 10_000 + 300_000).toISOString());
+      expect(queue).not.toHaveBeenCalled();
+    },
+  );
+
+  it('waits after a failed fetch even when the connection has no successful sync', async () => {
+    connectionDetailsService.mockResolvedValue(details as never);
+    syncStatuses.mockResolvedValue([{ status: 'failed', completedAt: new Date().toISOString() }] as never);
+
+    await expect(tool.handler(args, writer)).rejects.toThrow(/Wait until/);
+    expect(syncStatuses).toHaveBeenCalledWith([ACCOUNT_ID]);
+    expect(queue).not.toHaveBeenCalled();
+  });
+
+  it('allows another attempt after the provider interval has elapsed since failure', async () => {
+    connectionDetailsService.mockResolvedValue(details as never);
+    syncStatuses.mockResolvedValue([
+      { status: 'failed', completedAt: new Date(Date.now() - 300_001).toISOString() },
+    ] as never);
+    queue.mockResolvedValue({ totalAccounts: 1, queuedAccounts: 1 });
+
+    await expect(call({ tool, args, extra: writer })).resolves.toMatchObject({ status: 'requested' });
+    expect(queue).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not queue another user's connection", async () => {
+    connectionDetailsService.mockRejectedValue(new NotFoundError({ message: 'Connection not found' }));
+    await expect(tool.handler(args, writer)).rejects.toThrow('Connection not found');
+    expect(queue).not.toHaveBeenCalled();
+  });
+
+  it('requires write access, the bank providers feature and an unlocked base currency', async () => {
+    await expect(tool.handler(args, makeExtra({ features, scopes: ['finance:read'] }))).rejects.toThrow(
+      /finance:write/,
+    );
+    await expect(tool.handler(args, makeExtra({ features, readOnly: true }))).rejects.toThrow(/editing/);
+    await expect(tool.handler(args, makeExtra({ features, role: USER_ROLES.demo }))).rejects.toThrow(/demo mode/);
+    await expect(tool.handler(args, makeExtra())).rejects.toThrow(/current plan/);
+    jest.mocked(isBaseCurrencyChangeLocked).mockResolvedValueOnce(true);
+    await expect(tool.handler(args, writer)).rejects.toThrow();
+    expect(isBaseCurrencyChangeLocked).toHaveBeenCalledWith({ userId: 42 });
+    expect(connectionDetailsService).not.toHaveBeenCalled();
+    expect(queue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { patch: { isActive: false }, error: /Reconnect/ },
+    { patch: { consent: { isExpired: true } }, error: /Reconnect/ },
+    { patch: { provider: { features: { supportsManualSync: false } } }, error: /manual sync/ },
+  ])('does not queue an ineligible connection %j', async ({ patch, error }) => {
+    connectionDetailsService.mockResolvedValue({ ...details, ...patch } as never);
+    await expect(tool.handler(args, writer)).rejects.toThrow(error);
+    expect(syncStatuses).not.toHaveBeenCalled();
+    expect(queue).not.toHaveBeenCalled();
+  });
+});
+
 describe('get_bank_sync_status', () => {
   const tool = captureTools({ register: getBankSyncStatusTool })[0]!;
   const schema = tool.config.inputSchema!;
@@ -631,14 +849,14 @@ describe('get_bank_sync_status', () => {
 
   const jobs = [{ jobGroupId: '42-abc-1', connectionId: CONNECTION_ID, accountId: ACCOUNT_ID, status: 'active' }];
 
-  it('registers under its name, takes an optional job group id and says syncing is done in the app', () => {
+  it('registers under its name, takes an optional job group id and points to the single-connection sync tool', () => {
     expect(tool.name).toBe('get_bank_sync_status');
     expect(Object.keys(tool.config.inputSchema!.shape)).toEqual(['jobGroupId']);
     expect(schema.safeParse({}).success).toBe(true);
     expect(schema.safeParse({ jobGroupId: '42-abc-1' }).success).toBe(true);
     expect(schema.safeParse({ jobGroupId: '' }).success).toBe(false);
     expect(schema.safeParse({ jobGroupId: 'x'.repeat(256) }).success).toBe(false);
-    expect(tool.config.description).toMatch(/in the app/i);
+    expect(tool.config.description).toContain('sync_bank_connection');
   });
 
   it('reads the per-account status and the active jobs of the caller, by whitelist', async () => {

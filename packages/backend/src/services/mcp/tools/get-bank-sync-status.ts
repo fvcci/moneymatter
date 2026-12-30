@@ -14,7 +14,7 @@ export const getBankSyncStatusTool = defineTool({
   toolset: 'imports',
   access: 'read',
   description:
-    "Read the sync state of the bank-connected accounts: the last automatic sync, a summary (total, syncing, queued, completed, failed, idle), per account its status, startedAt, completedAt and error, the connections that need reconnecting (connectionsNeedingReauth) and the consent state of every connection (connectionStatuses). Also returns activeJobs, the syncs queued or running now ({ jobGroupId, connectionId, accountId, status }). Pass jobGroupId from activeJobs to get that sync's jobGroupProgress (batch counts, status, progress). Read-only: syncing and reconnecting a bank is done in the app. Not available to demo users.",
+    "Read the sync state of the bank-connected accounts: the last automatic sync, a summary (total, syncing, queued, completed, failed, idle), per account its status, startedAt, completedAt and error, the connections that need reconnecting (connectionsNeedingReauth) and the consent state of every connection (connectionStatuses). Also returns activeJobs, the Monobank job groups queued or running now ({ jobGroupId, connectionId, accountId, status }). Pass jobGroupId from activeJobs to get that sync's jobGroupProgress (batch counts, status, progress). To start a sync, use sync_bank_connection. Reconnect a bank in the app. Not available to demo users.",
   input: {
     jobGroupId: z
       .string()

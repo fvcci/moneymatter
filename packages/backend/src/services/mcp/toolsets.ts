@@ -211,6 +211,7 @@ import { setPortfolioTransferAdjustmentTool } from './tools/set-portfolio-transf
 import { skipRecurringPaymentPeriodTool } from './tools/skip-recurring-payment-period';
 import { snoozeBudgetPlanLineGoalTool } from './tools/snooze-budget-plan-line-goal';
 import { splitTransactionTool } from './tools/split-transaction';
+import { syncBankConnectionTool } from './tools/sync-bank-connection';
 import { testCurrencyRateSourceTool } from './tools/test-currency-rate-source';
 import { toggleRecurringPaymentActiveTool } from './tools/toggle-recurring-payment-active';
 import { transferAccountToPortfolioTool } from './tools/transfer-account-to-portfolio';
@@ -468,6 +469,7 @@ export const ALL_TOOLS: readonly ToolDef[] = [
   skipRecurringPaymentPeriodTool,
   snoozeBudgetPlanLineGoalTool,
   splitTransactionTool,
+  syncBankConnectionTool,
   testCurrencyRateSourceTool,
   toggleRecurringPaymentActiveTool,
   transferAccountToPortfolioTool,
@@ -521,7 +523,7 @@ export const TOOLSET_DESCRIPTIONS: Record<McpToolset, string> = {
   ventures: 'Venture platforms, deals and events.',
   'loans-vehicles': 'Loans with their payments and notes, and vehicles.',
   currencies: 'Your currencies and exchange rates.',
-  imports: 'Import batches (list, undo) and bank connections (status, unlink an account); sharing is read only.',
+  imports: 'Import batches (list, undo) and bank connections (status, sync, unlink an account). Sharing is read only.',
 };
 
 export const TOOLS_BY_TOOLSET = Object.fromEntries(

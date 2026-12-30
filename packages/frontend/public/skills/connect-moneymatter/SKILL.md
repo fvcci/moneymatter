@@ -6,12 +6,11 @@ financial data: accounts, transactions (including planned
 ones, refunds, transfers, splits and attachments), categories, tags, tag
 reminders, payees, trackers, budget plans, savings goals, recurring payments,
 transaction automations and templates, loans, vehicles, currencies and exchange rates,
-investment portfolios, holdings, investment
-transactions, venture deals, and duplicate cleanup. Bank connections can
-be read and an account unlinked from its bank; sharing is read only; imports can be
-listed and undone. The agent can
-read these records and — when the user grants the corresponding scopes —
-create, edit, and delete them.
+investment portfolios, holdings, investment transactions, venture deals and
+duplicate cleanup. The agent can read these records and — when the user grants
+the corresponding scopes — create, edit, and delete them. It can also check
+and sync a bank connection, unlink an account from its bank, read sharing
+details and list or undo imports.
 
 Use this skill when the user asks to "connect Claude to my budget", "hook up
 ChatGPT to MoneyMatter", "let my AI see my finances", or similar.
@@ -61,7 +60,7 @@ user didn't grant its toolset; ask them to reconnect the app and tick it.
 | `ventures`         | `toolset:ventures`         | Venture platforms, deals and events                                                                      |
 | `loans-vehicles`   | `toolset:loans-vehicles`   | Loans and vehicles                                                                                       |
 | `currencies`       | `toolset:currencies`       | User currencies and exchange rates                                                                       |
-| `imports`          | `toolset:imports`          | Import batches (list, undo), bank connections (status, unlink an account), sharing (read only)           |
+| `imports`          | `toolset:imports`          | Import batches (list, undo), bank connections (status, sync, unlink an account), sharing (read only)     |
 
 The server card gives each tool's toolset in its `toolset` field.
 
@@ -402,7 +401,7 @@ Your currencies and exchange rates.
 
 ### `imports`
 
-Import batches (list, undo) and bank connections (status, unlink an account); sharing is read only.
+Import batches (list, undo) and bank connections (status, sync, unlink an account). Sharing is read only.
 
 | Tool                                  | Purpose                                                                                                                                                                                                                                                                                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -414,6 +413,7 @@ Import batches (list, undo) and bank connections (status, unlink an account); sh
 | `list_share_invitations`              | List the sharing invitations of the signed-in user: the ones they sent (every status: pending, accepted, declined, revoked, expired) and the pending ones addressed to them                                                                                                                                                          |
 | `list_share_members`                  | List who has access to an account, household or tracker the signed-in user manages: the owner and every member who accepted                                                                                                                                                                                                          |
 | `list_shared_with_me`                 | List the accounts, households and trackers other people shared with the signed-in user                                                                                                                                                                                                                                               |
+| `sync_bank_connection`                | Request a background sync for the active accounts of one bank connection (`finance:write`, Bank providers feature)                                                                                                                                                                                                                   |
 | `unlink_account_from_bank_connection` | Disconnect a bank-connected account from its bank (`finance:write`)                                                                                                                                                                                                                                                                  |
 
 <!-- END GENERATED TOOL TABLES -->
@@ -549,12 +549,14 @@ multi-currency data.
   (`from_here` sets a baseline that runs on, `this_period` a one-period
   override). A line's goal is set with `set_budget_plan_line_goal`; the
   combinations it accepts are listed in that tool's description.
-- Sharing is read-only here, and bank connections are read-only apart from
-  `unlink_account_from_bank_connection`. `list_share_invitations`,
-  `list_share_members` and `list_shared_with_me` show who has access to what
-  (never an invitation's accept link); `list_bank_connections` and
-  `get_bank_sync_status` show the state of linked banks (never credentials).
-  Inviting, accepting, connecting a bank and syncing are done in the app.
+- Sharing is read-only here. `list_share_invitations`, `list_share_members` and
+  `list_shared_with_me` show who has access. Invite and accept in the app.
+- Connect or reconnect a bank in the app. To sync one existing connection,
+  pass its ID from `list_bank_connections` to `sync_bank_connection`. If the
+  connection is already syncing, check its progress instead of retrying.
+  Match `connection.accounts[].id` from `list_bank_connections(connectionId)`
+  to `status.accounts[].accountId` in `get_bank_sync_status`. Use
+  `unlink_account_from_bank_connection` to disconnect an account from its bank.
 - Imports are run in the app; here you can list batches and undo one.
   `delete_import_batch` takes a batch id from `list_import_batches` and
   deletes every transaction the import created (it also reverses the balance
@@ -574,10 +576,10 @@ multi-currency data.
   (`ignore_payee_name` with `force`, `revert_recurring_payment_period` when the
   app booked the transaction) need `finance:write`, plus `finance:delete` on
   that path.
-- Bank connections, sharing writes, file imports and downloads, account groups,
-  notifications, app settings, changing the base currency, the app's AI
-  settings, billing, and deleting or wiping the account have no tools; send the
-  user to the app for those.
+- Send the user to the app to connect or reconnect a bank, change sharing,
+  import or download files, manage account groups or notifications, change
+  app settings, the base currency or AI settings, manage billing, or delete
+  or wipe the account.
 
 ## Troubleshooting
 

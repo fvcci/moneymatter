@@ -117,7 +117,7 @@
     {
       "name": "imports",
       "scope": "toolset:imports",
-      "description": "Import batches (list, undo) and bank connections (status, unlink an account); sharing is read only."
+      "description": "Import batches (list, undo) and bank connections (status, sync, unlink an account). Sharing is read only."
     }
   ],
   "tools": [
@@ -1355,6 +1355,11 @@
       "name": "list_shared_with_me",
       "toolset": "imports",
       "description": "List the accounts, households and trackers other people shared with the signed-in user."
+    },
+    {
+      "name": "sync_bank_connection",
+      "toolset": "imports",
+      "description": "Request a background sync for the active accounts of one bank connection. Requires finance:write scope."
     },
     {
       "name": "unlink_account_from_bank_connection",

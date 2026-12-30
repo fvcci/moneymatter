@@ -672,7 +672,7 @@
     },
     "imports": {
       "label": "Imports and sharing",
-      "description": "Import batches (list, undo) and bank connections (status, unlink an account); sharing is read only."
+      "description": "Import batches (list, undo) and bank connections (status, sync, unlink an account). Sharing is read only."
     }
   }
 }

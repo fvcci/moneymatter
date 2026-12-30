@@ -9,10 +9,23 @@ import type { Job } from 'bullmq';
 // are the only bullmq surface these tests reach.
 jest.mock('bullmq', () => ({
   __esModule: true,
-  Queue: jest.fn().mockImplementation(() => ({ add: jest.fn(), addBulk: jest.fn(), on: jest.fn(), close: jest.fn() })),
+  Queue: jest.fn().mockImplementation(() => ({
+    add: jest.fn(),
+    addBulk: jest.fn(),
+    getJobs: jest.fn(async () => []),
+    on: jest.fn(),
+    close: jest.fn(),
+  })),
   Worker: jest.fn().mockImplementation(() => ({ on: jest.fn(), close: jest.fn() })),
   UnrecoverableError: class UnrecoverableError extends Error {},
 }));
+jest.mock('ioredis', () =>
+  jest.fn().mockImplementation(() => ({
+    connect: jest.fn(),
+    scan: jest.fn(async () => ['0', []]),
+    quit: jest.fn(async () => undefined),
+  })),
+);
 jest.mock('@services/accounts/absorb-link-residual', () => ({
   __esModule: true,
   runPendingLinkAbsorb: jest.fn(),
@@ -38,7 +51,15 @@ import { redisClient } from '@root/redis-client';
 import { runPendingLinkAbsorb } from '@services/accounts/absorb-link-residual';
 
 import { SyncStatus, setAccountSyncStatus } from '../sync/sync-status-tracker';
-import { handleCompletedBatch, queueTransactionSync, syncPriorityForAccount } from './transaction-sync-queue';
+import {
+  closeAllMonobankQueueBundles,
+  countUnfinishedMonobankJobsForUser,
+  getActiveJobsForUser,
+  getJobGroupProgress,
+  handleCompletedBatch,
+  queueTransactionSync,
+  syncPriorityForAccount,
+} from './transaction-sync-queue';
 /* eslint-enable import/first */
 
 const runPendingLinkAbsorbMock = jest.mocked(runPendingLinkAbsorb);
@@ -200,4 +221,65 @@ describe('syncPriorityForAccount', () => {
     expect(jobs.length).toBeGreaterThan(1);
     expect(jobs.every((job) => job.opts.priority === 7)).toBe(true);
   });
+});
+
+describe('unfinished Monobank batches', () => {
+  let getJobs: jest.Mock;
+  beforeEach(async () => {
+    await closeAllMonobankQueueBundles();
+    const { Queue } = jest.requireMock('bullmq') as { Queue: jest.Mock };
+    await queueTransactionSync({
+      userId: USER_ID,
+      accountId: generateRandomRecordId(),
+      connectionId: CONNECTION_ID,
+      externalAccountId: 'external-1',
+      apiToken: 'token-delayed',
+      from: new Date('2024-01-01T00:00:00.000Z'),
+      to: new Date('2024-01-02T00:00:00.000Z'),
+    });
+    getJobs = (Queue.mock.results.at(-1)!.value as { getJobs: jest.Mock }).getJobs;
+  });
+
+  it('counts delayed batches for one connection or the entire user when no connection is selected', async () => {
+    const delayed = [
+      { data: { userId: USER_ID, connectionId: CONNECTION_ID } },
+      { data: { userId: USER_ID, connectionId: 'connection-2' } },
+      { data: { userId: USER_ID + 1, connectionId: CONNECTION_ID } },
+    ];
+    getJobs.mockImplementation(async (states) => ((states as string[]).includes('delayed') ? delayed : []));
+
+    await expect(countUnfinishedMonobankJobsForUser({ userId: USER_ID, connectionId: CONNECTION_ID })).resolves.toBe(1);
+    await expect(countUnfinishedMonobankJobsForUser({ userId: USER_ID, connectionId: 'connection-3' })).resolves.toBe(
+      0,
+    );
+    await expect(countUnfinishedMonobankJobsForUser({ userId: USER_ID })).resolves.toBe(2);
+  });
+
+  it.each(['delayed', 'active'] as const)(
+    'reports a %s batch consistently in the list and group progress',
+    async (state) => {
+      const accountId = generateRandomRecordId();
+      const jobGroupId = `${USER_ID}-${accountId}-12345`;
+      const data = { userId: USER_ID, connectionId: CONNECTION_ID, accountId };
+      getJobs.mockImplementation(async (states) =>
+        (states as string[]).includes(state)
+          ? [
+              { id: `${jobGroupId}-0`, data },
+              { id: '43-other-12345-0', data: { ...data, userId: 43 } },
+            ]
+          : [],
+      );
+
+      const status = state === 'delayed' ? 'waiting' : 'active';
+      await expect(getActiveJobsForUser(USER_ID)).resolves.toEqual([
+        { jobGroupId, connectionId: CONNECTION_ID, accountId, status },
+      ]);
+      await expect(getJobGroupProgress({ jobGroupId, userId: USER_ID })).resolves.toMatchObject({
+        totalBatches: 1,
+        waitingBatches: state === 'delayed' ? 1 : 0,
+        activeBatches: state === 'active' ? 1 : 0,
+        status,
+      });
+    },
+  );
 });
