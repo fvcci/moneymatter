@@ -1,4 +1,4 @@
-import { assertSafeOutboundUrl } from '@common/utils/url-guard';
+import { assertSafeOutboundUrl, isPublicIpAddress } from '@common/utils/url-guard';
 import { t } from '@i18n/index';
 import {
   BadRequestError,
@@ -9,12 +9,16 @@ import {
   ValidationError,
 } from '@js/errors';
 import { logger } from '@js/utils/logger';
-import axios, { AxiosInstance } from 'axios';
+import { Sentry } from '@js/utils/sentry';
+import axios, { type AxiosBasicCredentials, type AxiosRequestConfig } from 'axios';
+import { promises as dns } from 'node:dns';
 
 import { SimplefinAccountSet, SimplefinGetAccountsParams } from './types';
 
 // The bridge answers a full /accounts call only after polling every institution, which can exceed 30s.
 const ACCOUNTS_REQUEST_TIMEOUT_MS = 300_000;
+const MAX_ACCOUNT_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const CLAIM_REQUEST_TIMEOUT_MS = 30_000;
 
 /** Protocol version we request — v2 gives structured `errlist` + `connections`. */
@@ -22,6 +26,31 @@ const SIMPLEFIN_PROTOCOL_VERSION = 2;
 
 /** Convert a JS Date to the UNIX epoch SECONDS that SimpleFIN expects. */
 const toEpochSeconds = (date: Date): number => Math.floor(date.getTime() / 1000);
+
+const redirectFailure = () =>
+  new ServiceUnavailableError({ message: 'SimpleFIN could not complete the account redirect. Try again later.' });
+
+async function accountTransport({
+  target,
+  redirected,
+}: {
+  target: URL;
+  redirected: boolean;
+}): Promise<AxiosRequestConfig> {
+  await assertSafeOutboundUrl({ url: target.href });
+  if (!redirected) return {};
+
+  // Redirects are server-controlled, including on self-hosted installs where the guard is bypassed.
+  // Pin the socket to the public addresses we checked so DNS cannot change them on connect.
+  if (target.protocol !== 'https:' || target.username || target.password) throw redirectFailure();
+  const host = target.hostname.replace(/^\[|\]$/g, '');
+  const addresses = await dns.lookup(host, { all: true });
+  if (!addresses.length || addresses.some(({ address }) => !isPublicIpAddress({ ip: address }))) {
+    throw redirectFailure();
+  }
+  // A pooled socket would skip this lookup and could point at a different address.
+  return { proxy: false, httpsAgent: false, lookup: async () => [addresses] };
+}
 
 /**
  * SimpleFIN Bridge API client.
@@ -33,8 +62,8 @@ const toEpochSeconds = (date: Date): number => Math.floor(date.getTime() / 1000)
  * Protocol reference: https://www.simplefin.org/protocol.html
  */
 export class SimplefinApiClient {
-  private client: AxiosInstance;
-  private baseURL: string;
+  private readonly auth: AxiosBasicCredentials;
+  private readonly baseURL: string;
 
   constructor(accessUrl: string) {
     let parsed: URL;
@@ -52,12 +81,7 @@ export class SimplefinApiClient {
     parsed.password = '';
     this.baseURL = parsed.toString().replace(/\/+$/, '');
 
-    this.client = axios.create({
-      baseURL: this.baseURL,
-      auth: { username, password },
-      timeout: ACCOUNTS_REQUEST_TIMEOUT_MS,
-      maxRedirects: 0,
-    });
+    this.auth = { username, password };
   }
 
   /**
@@ -148,13 +172,58 @@ export class SimplefinApiClient {
     if (params.accountId) query['account'] = params.accountId;
     if (params.balancesOnly) query['balances-only'] = 1;
 
-    await assertSafeOutboundUrl({ url: this.baseURL });
+    const initial = new URL(axios.getUri({ baseURL: this.baseURL, url: '/accounts', params: query }));
+    const signal = AbortSignal.timeout(ACCOUNTS_REQUEST_TIMEOUT_MS);
+    // DNS validation does not accept an AbortSignal. Bound it by the same deadline as the HTTP requests.
+    const deadline = new Promise<never>((_, reject) => {
+      signal.addEventListener(
+        'abort',
+        () => reject(new ServiceUnavailableError({ message: t({ key: 'bankDataProviders.simplefinUnreachable' }) })),
+        { once: true },
+      );
+    });
+    let target = initial;
+    let redirectStatus: number | undefined;
+    for (let hop = 0; ; hop++) {
+      try {
+        const transport = await Promise.race([accountTransport({ target, redirected: hop > 0 }), deadline]);
+        if (redirectStatus) {
+          logger.info(`[SimplefinApiClient] Following account redirect: status=${redirectStatus} host=${target.host}`);
+        }
+        // The redirect path and query can be signed. Keep them out of HTTP spans and breadcrumbs.
+        const response = await Sentry.suppressTracing(() =>
+          axios.get<SimplefinAccountSet>(target.href, {
+            ...transport,
+            auth: target.origin === initial.origin ? this.auth : undefined,
+            signal,
+            maxRedirects: 0,
+            validateStatus: (status) => status >= 200 && status < 400,
+          }),
+        );
+        if (response.status < 300) {
+          if (
+            hop &&
+            (!Array.isArray(response.data?.accounts) ||
+              response.data.errlist?.some((entry) => entry.code === 'gen.auth'))
+          ) {
+            throw redirectFailure();
+          }
+          return response.data;
+        }
 
-    try {
-      const response = await this.client.get<SimplefinAccountSet>('/accounts', { params: query });
-      return response.data;
-    } catch (error) {
-      this.handleApiError(error, 'getAccounts');
+        const location = response.headers.location;
+        if (!REDIRECT_STATUSES.has(response.status) || !location?.trim() || hop >= MAX_ACCOUNT_REDIRECTS) {
+          throw redirectFailure();
+        }
+        const next = URL.parse(location, target.href);
+        if (!next) throw redirectFailure();
+        target = next;
+        redirectStatus = response.status;
+      } catch (error) {
+        // A redirected endpoint rejecting the request does not invalidate the stored Access URL.
+        if (hop && !(axios.isAxiosError(error) && error.response?.status === 429)) throw redirectFailure();
+        this.handleApiError(error, 'getAccounts');
+      }
     }
   }
 
